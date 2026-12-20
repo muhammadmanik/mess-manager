@@ -1,0 +1,1173 @@
+# MASTER PROMPT: COMPLETE ANDROID APP UI/UX REDESIGN
+## Electric Lime – Premium Dark Design System
+
+You are a senior Android UI/UX designer and experienced Kotlin Android developer.
+
+Your task is to completely redesign the visual appearance of my existing Mess Management Android application using the attached design reference image and the detailed design system below.
+
+The target is a modern, premium, high-quality Android application with a sophisticated dark interface, electric-lime accents, subtle cyan highlights, elegant typography, clean layouts, and consistent components.
+
+IMPORTANT: This is an existing, working application. You must modify and improve the existing project. Do not create a new application, replace the existing architecture, or rebuild everything from scratch.
+
+The attached image is the primary visual reference for the design direction. Reproduce its visual quality, color balance, card hierarchy, spacing, and premium dark appearance while adapting the layouts to the actual functionality of my Mess Management application.
+
+---
+
+# PART 1: UNDERSTAND THE EXISTING PROJECT FIRST
+
+Before making any modifications, thoroughly inspect the complete existing Android project.
+
+Identify:
+
+1. Current Android architecture.
+2. Whether the project uses Jetpack Compose or XML layouts.
+3. Existing screen structure.
+4. Existing navigation architecture.
+5. Existing reusable UI components.
+6. Existing theme and color resources.
+7. ViewModels and state management.
+8. Firebase Authentication integration.
+9. Firestore collections and document structures.
+10. Existing Owner, Admin, and Customer functionality.
+11. Existing forms, dialogs, bottom sheets, and navigation flows.
+
+Understand how the existing application works before changing its UI.
+
+Do not assume the application is a new project.
+
+Do not replace existing implementations simply because you prefer another architecture.
+
+Preserve existing working code wherever possible.
+
+# PART 2: PRIMARY DESIGN IDENTITY
+
+## Design Name
+Electric Lime – Premium Dark
+
+## Design Philosophy
+
+Create an elegant, modern, sporty-inspired dark interface adapted for a professional Mess Management application.
+
+The visual identity should communicate:
+
+- Premium quality.
+- Modern technology.
+- Trust and reliability.
+- Financial clarity.
+- Simplicity.
+- Professionalism.
+- Excellent usability.
+
+The application must have a consistent visual identity across every screen and every user role.
+
+### Main Design Characteristics
+
+- Near-black charcoal backgrounds.
+- Deep dark layered surfaces.
+- Electric-lime primary accent.
+- Cyan secondary accent.
+- High-contrast typography.
+- Subtle ambient glow.
+- Rounded cards and buttons.
+- Thin and elegant borders.
+- Carefully organized information.
+- Clean financial dashboards.
+- Modern line icons.
+- Consistent spacing and alignment.
+
+Avoid unnecessary decoration.
+
+The result should feel like a professionally designed premium Android application, not a generic Material Design template.
+
+## Strict Color Restrictions
+
+DO NOT use:
+- Warm orange.
+- Orange gradients.
+- Indigo.
+- Violet.
+- Purple.
+- Random blue accents.
+- Unrelated colorful gradients.
+
+The main visual identity must remain Electric Lime and Dark Charcoal.
+
+---
+
+# PART 3: COMPLETE COLOR SYSTEM
+
+Create a centralized color system and use it across the entire application.
+
+Do not define different versions of the same color in individual screens.
+
+## A. Background Colors
+
+| Token | Color | Usage |
+|---|---|---|
+| Background Primary | #070A06 | Main application background |
+| Background Secondary | #10130C | Secondary screen sections |
+| Background Tertiary | #191E13 | Elevated content areas |
+| Surface Primary | #141811 | Main card surface |
+| Surface Secondary | #191E13 | Secondary cards |
+| Surface Elevated | #22291A | Elevated cards and dialogs |
+| Input Surface | #151A12 | Input fields |
+| Navigation Surface | #0B0F0A | Bottom navigation |
+
+## B. Brand Colors
+
+| Token | Color | Usage |
+|---|---|---|
+| Primary Lime | #C6F135 | Primary brand accent |
+| Primary Lime Bright | #D5FF43 | Important highlights |
+| Primary Lime Dark | #A3C92A | Pressed and darker states |
+| Secondary Cyan | #22E3DA | Secondary highlights |
+| Secondary Cyan Dark | #16B8B2 | Secondary pressed states |
+
+## C. Text Colors
+
+| Token | Color | Usage |
+|---|---|---|
+| Text Primary | #EFFAE0 | Main headings and values |
+| Text Secondary | #C4CDB6 | Body text and labels |
+| Text Muted | #8D9880 | Supporting information |
+| Text Disabled | #626B59 | Disabled content |
+| Text On Lime | #10130C | Text on lime buttons |
+
+Important: Small labels and secondary text must remain clearly readable against dark backgrounds. Aim for at least 4.5:1 contrast for normal-sized text.
+
+## D. Border Colors
+
+- Border Primary: #30372A
+- Border Secondary: #252C20
+- Border Active: #C6F135
+- Divider: #252C20
+
+Use subtle borders to separate content without making the interface visually heavy.
+
+## E. Semantic Colors
+
+Financial and operational statuses must use consistent semantic colors.
+
+| Status | Foreground | Background |
+|---|---|---|
+| Paid | #75E69A | #142B1C |
+| Approved | #75E69A | #142B1C |
+| Pending | #FFC85A | #332A16 |
+| Rejected | #FF7777 | #351B1B |
+| Failed | #FF7777 | #351B1B |
+| Active | #C6F135 | #252F16 |
+| Inactive | #A0A89A | #252922 |
+| Information | #22E3DA | #142B29 |
+
+Never use the primary lime color as a replacement for every status color.
+
+---
+
+# PART 4: TYPOGRAPHY SYSTEM
+
+Use the following typography:
+
+Primary Display Font: Space Grotesk
+
+Body Font: Sora
+
+Use tabular numerals for financial amounts and numerical statistics wherever supported.
+
+Typography hierarchy:
+
+| Element | Size | Weight |
+|---|---|---|
+| Main Screen Title | 24sp | Bold |
+| Dashboard Greeting | 26sp | Bold |
+| Section Heading | 18sp | SemiBold |
+| Card Heading | 16sp | SemiBold |
+| Financial Highlight | 26–32sp | Bold |
+| Body Text | 14sp | Regular |
+| Supporting Text | 12sp | Regular |
+| Button Label | 14sp | SemiBold |
+| Small Metadata | 11–12sp | Medium |
+
+Maintain consistent font sizes, weights, line heights, and text colors throughout the application.
+
+Do not use oversized typography unnecessarily.
+
+Ensure Bengali and English text both render correctly. If the selected font does not support Bengali glyphs adequately, use an appropriate Bengali fallback font without changing the overall visual hierarchy.
+
+---
+
+# PART 5: DESIGN SYSTEM AND REUSABLE COMPONENTS
+
+Build a centralized and reusable component library.
+
+All screens should use these shared components instead of creating inconsistent custom designs.
+
+## 5.1 Cards
+
+Standard Card:
+- Dark surface background.
+- 1dp subtle border.
+- Corner radius: 18dp–22dp.
+- Internal padding: 16dp.
+- Consistent content spacing.
+- Subtle elevation.
+
+Primary Highlight Card:
+- Slightly elevated dark surface.
+- Subtle lime accent.
+- Optional very subtle ambient glow.
+- Never use an excessively bright gradient.
+
+Cards should have consistent visual hierarchy.
+
+## 5.2 Buttons
+
+Primary Button:
+- Background: #C6F135.
+- Text: #10130C.
+- Height: 48dp–52dp.
+- Corner radius: 14dp–16dp.
+- SemiBold typography.
+
+Secondary Button:
+- Background: #22291A.
+- Text: #C6F135.
+- Subtle lime border.
+
+Outlined Button:
+- Transparent background.
+- Lime border.
+- Lime text.
+
+Destructive Button:
+- Dark red background.
+- Light red text.
+
+Disabled Button:
+- Muted dark background.
+- Disabled text color.
+
+All buttons must have proper pressed, disabled, loading, and enabled states.
+
+## 5.3 Input Fields
+
+- Background: #151A12.
+- Text: #EFFAE0.
+- Hint: #8D9880.
+- Border: #30372A.
+- Focus Border: #C6F135.
+- Corner Radius: 14dp.
+- Minimum Height: 50dp.
+
+Include:
+- Clear field labels.
+- Helpful hints.
+- Error messages.
+- Proper keyboard types.
+- Currency formatting where appropriate.
+- Date selection controls.
+- Consistent field spacing.
+
+## 5.4 Status Badges
+
+Create reusable status badges for:
+
+- Paid.
+- Unpaid.
+- Partially Paid.
+- Pending.
+- Approved.
+- Rejected.
+- Active.
+- Inactive.
+- Held.
+- Partially Refunded.
+- Refunded.
+
+Each status should have a consistent background, foreground, and icon where appropriate.
+
+## 5.5 Icons
+
+Use a consistent outline icon family.
+
+Preferred visual style:
+- Simple line icons.
+- Rounded edges.
+- Consistent stroke width.
+- Lime for primary actions.
+- Cyan for secondary information.
+- Muted gray for inactive icons.
+
+Avoid mixing unrelated icon styles.
+
+## 5.6 Dialogs and Bottom Sheets
+
+All dialogs, confirmation windows, dropdowns, date pickers, and bottom sheets must follow the same dark design system.
+
+Never allow default white Material dialogs to appear unexpectedly.
+
+Use:
+- Dark backgrounds.
+- Clear titles.
+- Readable descriptions.
+- Consistent buttons.
+- Proper status colors.
+
+---
+
+# PART 6: CUSTOMER APPLICATION DESIGN
+
+Redesign the complete Customer experience.
+
+## 6.1 Customer Dashboard
+
+Use the attached reference image as the primary inspiration.
+
+The dashboard should contain the following sections in a logical vertical scrolling layout.
+
+### A. Header
+
+Create a clean header containing:
+
+- Existing app logo or brand identity.
+- A personalized greeting.
+- Customer name.
+- Notification icon.
+- Notification count when applicable.
+- Customer profile avatar.
+
+Do not invent a new application name. Preserve the existing application name and logo.
+
+Use appropriate spacing and alignment.
+
+### B. Welcome Banner
+
+Create an elegant welcome card.
+
+Content:
+- "Welcome Back!"
+- Customer name.
+- A short message such as "Here's your mess overview."
+
+Visual:
+- Dark green/charcoal surface.
+- Subtle lime ambient glow.
+- Small food-related visual or icon.
+- Rounded corners.
+- Avoid large decorative images that consume too much space.
+
+### C. Monthly Bill Highlight
+
+This is one of the most important dashboard components.
+
+Display:
+
+- Current monthly package bill.
+- Total approved extra food amount.
+- Approved absence deduction.
+- Total amount payable.
+- Total amount paid.
+- Outstanding balance.
+- Payment status.
+
+Use a large, readable financial amount.
+
+Add a thin progress bar showing the paid percentage.
+
+Use lime for the progress indicator.
+
+Use the appropriate status badge.
+
+Important:
+All financial values must come from the existing database and billing logic. Never hardcode example values.
+
+### D. Financial Summary Cards
+
+Create two or three compact cards.
+
+Possible information:
+- Paid Amount.
+- Outstanding Amount.
+- Extra Food Bill.
+
+Use lime and cyan icons with subtle dark surfaces.
+
+Avoid excessive colors.
+
+### E. Security Deposit Card
+
+Show the customer's lifetime refundable security deposit separately.
+
+Display:
+- Total security deposit.
+- Deposit status.
+- Amount refunded, if applicable.
+- Remaining deposit balance.
+
+Add a short label:
+
+"Lifetime Refundable Deposit"
+
+This card must be visually separate from monthly billing and regular payments.
+
+Never include the security deposit in monthly bills, regular payment totals, or monthly revenue.
+
+### F. Meal Status
+
+Display relevant meal or membership information.
+
+Examples:
+- Active membership.
+- Current meal package.
+- Meal starting date.
+- Current absence status.
+- Approved vacation information.
+
+Use a compact status card with a recognizable icon.
+
+### G. Quick Actions
+
+Create a clean grid of quick-action cards.
+
+Include:
+
+1. View Menu.
+2. My Bills.
+3. Payment History.
+4. Absence Request.
+5. Extra Food.
+6. Notifications.
+
+Each card should have:
+- A clear icon.
+- Short title.
+- Consistent dark surface.
+- Subtle border.
+- Appropriate selected or pressed state.
+
+### H. Recent Activity
+
+Display recent relevant activity:
+
+- Latest payment.
+- Extra food approval.
+- Absence approval.
+- Bill generation.
+- Membership updates.
+
+Use a compact timeline or list.
+
+### I. Bottom Navigation
+
+Use a modern fixed bottom navigation bar.
+
+Recommended destinations:
+- Home.
+- Bills.
+- History.
+- Profile.
+
+Design:
+- Dark translucent-looking solid surface.
+- Lime active icon and label.
+- Muted inactive icons.
+- Subtle top border.
+- Proper Android navigation and gesture insets.
+
+Preserve existing navigation destinations where they differ.
+
+---
+
+# PART 7: ADMIN APPLICATION DESIGN
+
+The Admin interface should use the same design identity but prioritize operational efficiency.
+
+Do not simply copy the Customer dashboard.
+
+## 7.1 Admin Dashboard
+
+Display:
+
+- Total Customers.
+- Active Customers.
+- Pending Registrations.
+- Today's Meal Overview.
+- Monthly Revenue.
+- Total Outstanding.
+- Pending Extra Food Approvals.
+- Pending Absence Requests.
+- Recent Payments.
+- Recent Activities.
+
+Use structured summary cards and clear section hierarchy.
+
+Financial statistics must be calculated from actual existing records.
+
+Do not combine security deposits with monthly revenue.
+
+## 7.2 Customer Management
+
+Create a clean customer list.
+
+Each customer row/card should display:
+
+- Customer name.
+- Profile image or initials.
+- Contact information where appropriate.
+- Membership status.
+- Package type.
+- Outstanding amount.
+- Relevant action.
+
+Add search and filters if they already exist or can be added without changing business logic.
+
+Customer details should open a comprehensive profile screen.
+
+## 7.3 Customer Details
+
+Display organized sections:
+
+- Personal Information.
+- Membership Information.
+- Meal Starting Date.
+- Monthly Package.
+- Current Monthly Bill.
+- Extra Food Bills.
+- Payment History.
+- Outstanding Balance.
+- Security Deposit.
+- Absence History.
+- Membership Status.
+
+Admin should retain all existing customer-management capabilities.
+
+## 7.4 Billing Management
+
+Create clear billing screens for:
+
+- Monthly bills.
+- Bill details.
+- Package charges.
+- Approved extra food charges.
+- Approved absence deductions.
+- Payments.
+- Outstanding balance.
+- Previous monthly statements.
+
+Use itemized breakdowns and readable financial summaries.
+
+## 7.5 Extra Food Management
+
+Create an organized interface for:
+
+- Pending customer submissions.
+- Approved submissions.
+- Rejected submissions.
+- Itemized food details.
+- Quantities.
+- Unit prices.
+- Subtotals.
+- Grand totals.
+
+Approval and rejection actions must remain fully functional.
+
+## 7.6 Absence Management
+
+Create a clear absence request management interface.
+
+Display:
+- Customer.
+- Requested start date.
+- Requested end date.
+- Requested number of days.
+- Approval status.
+- Eligible deduction days.
+- Non-deductible days.
+
+Admin approval and rejection actions must continue working.
+
+## 7.7 Security Deposit Management
+
+Create a separate deposit management screen.
+
+Display:
+- Original deposit.
+- Current deposit balance.
+- Total refunded.
+- Refund status.
+- Deposit correction history.
+
+Provide appropriate Admin actions for deposit correction and refund recording, preserving all existing security and audit requirements.
+
+## 7.8 Membership Closure
+
+Create a dedicated membership closure interface.
+
+Display:
+- Customer information.
+- Membership start date.
+- Effective leaving date.
+- Final package charge.
+- Approved extra food charges.
+- Approved absence deductions.
+- Regular payments received.
+- Final outstanding or credit amount.
+- Security deposit refund information.
+
+Keep membership closure separate from normal monthly billing.
+
+---
+
+# PART 8: OWNER / SUPER ADMIN DESIGN
+
+The Owner interface should maintain the same visual identity.
+
+Redesign:
+
+- Owner Dashboard.
+- Admin List.
+- Admin Creation.
+- Admin Details.
+- Admin Activity.
+- Business Overview.
+- Reports.
+- Notifications.
+- Settings.
+
+Owner should retain existing permissions to manage Admin accounts.
+
+Do not expose Owner-only actions to Admin or Customer users.
+
+---
+
+# PART 9: FORMS AND SPECIAL SCREENS
+
+All forms must follow the same design system.
+
+Redesign:
+
+- Customer Registration.
+- Login.
+- Initial Security Deposit Form.
+- Meal Starting Date Form.
+- Extra Food Submission.
+- Multiple Extra Food Item Selection.
+- Absence/Vacation Request.
+- Payment Entry.
+- Deposit Correction.
+- Deposit Refund.
+- Membership Closure.
+- Profile Editing.
+
+Use proper input spacing, labels, validation messages, loading states, and confirmation dialogs.
+
+## Important First-Time Customer Setup
+
+The existing first-time customer setup should remain intact.
+
+When a newly approved customer logs in for the first time, show the initial setup form for:
+
+- Initial security deposit amount.
+- Meal starting date.
+
+This setup must only be completed once.
+
+Do not show the initial setup form on every login.
+
+Do not confuse the initial lifetime refundable security deposit with regular monthly bill payments.
+
+---
+
+# PART 10: PRESERVE EXISTING BUSINESS RULES
+
+The redesign must not change the application's business logic.
+
+These rules are mandatory.
+
+## 10.1 Monthly Packages
+
+Preserve the existing packages:
+
+- 3-meal package: ৳3,800/month.
+- 2-meal package: ৳3,200/month.
+
+Use the actual package configuration from the database.
+
+Do not hardcode these values into UI calculations.
+
+## 10.2 Standard Meals
+
+Preserve the configured meal/menu functionality.
+
+The standard menu includes the existing breakfast, lunch, and dinner structure.
+
+Do not invent additional meal charges.
+
+## 10.3 Extra Food
+
+Customers can submit multiple food items in a single submission.
+
+Each item must retain:
+- Food item name.
+- Quantity.
+- Unit price snapshot.
+- Subtotal.
+
+Show the combined grand total.
+
+Customers can remove an item before submitting.
+
+Customer submissions must remain Pending until Admin approval.
+
+Only approved extra food items should affect the monthly bill.
+
+Preserve historical item prices even when current menu prices change.
+
+## 10.4 Absence / Vacation Policy
+
+Preserve the existing absence approval system.
+
+Customer can enter:
+- Absence start date.
+- Number of absence days.
+
+Calculate the end date automatically using inclusive date calculation.
+
+Example:
+Start date: January 10.
+Absence duration: 5 days.
+End date: January 14.
+
+Only Admin-approved absence dates count toward deductions.
+
+### Strict Maximum 5 Days Absence Policy
+
+A customer can receive a maximum of 5 deductible absence days per billing month.
+
+Important:
+- The limit applies across all absence requests within the same billing month.
+- It is not 5 days per request.
+- Count unique, non-overlapping approved dates.
+- Do not count duplicate dates twice.
+- Only dates within the customer's eligible membership period can count.
+- The limit resets every billing month.
+
+Formula:
+
+Eligible Deduction Days = MIN(Total Unique Approved Absence Days, 5)
+
+Non-deductible Absence Days = Total Unique Approved Absence Days - Eligible Deduction Days
+
+Display:
+- Total Approved Absence Days.
+- Eligible Deduction Days.
+- Non-deductible Absence Days.
+- Total Absence Deduction Amount.
+
+Apply the same policy to normal monthly billing and partial-month membership closure calculations.
+
+## 10.5 Lifetime Refundable Security Deposit
+
+The initial amount collected from a customer is a lifetime refundable security deposit.
+
+It is not a monthly payment or monthly advance.
+
+Preserve these rules:
+
+- Collected once during initial membership setup.
+- Remains separate from monthly billing.
+- Never automatically deducted from monthly bills.
+- Never included in monthly revenue.
+- Displayed separately in customer and admin profiles.
+- Admin corrections must be audited.
+- Refunds must be recorded separately.
+- Support Held, Partially Refunded, and Refunded statuses.
+- Prevent duplicate refunds.
+- Prevent refund amounts exceeding the remaining deposit.
+
+## 10.6 Monthly Payments
+
+Regular monthly payments must remain separate from the lifetime security deposit.
+
+Preserve existing payment methods:
+- Cash.
+- bKash.
+- Nagad.
+- Bank Transfer.
+- Other.
+
+## 10.7 Membership Closure
+
+Preserve existing membership closure calculations.
+
+When a customer leaves mid-month:
+
+- Calculate package charges proportionally based on eligible service days.
+- Include approved extra food.
+- Subtract eligible approved absence deductions.
+- Subtract actual regular payments received.
+- Show outstanding amount or customer credit.
+- Never deduct the lifetime security deposit automatically.
+- Handle security deposit refund separately.
+- Do not generate future bills after closure.
+- Preserve all historical records.
+
+The effective leaving date must follow the existing approved business rule. Do not silently change the inclusion/exclusion treatment of the leaving date.
+
+## 10.8 Billing History
+
+Display billing history only from the customer's actual meal starting date.
+
+Do not create fake previous bills.
+
+Do not show months before membership began.
+
+Preserve genuine historical financial records.
+
+---
+
+# PART 11: SEARCH, FILTERS, AND DATA PRESENTATION
+
+Where appropriate, improve existing search and filtering interfaces.
+
+Examples:
+
+Customer Management:
+- Search by customer name.
+- Filter by membership status.
+
+Billing:
+- Filter by month.
+- Filter by payment status.
+
+Extra Food:
+- Filter by approval status.
+
+Absence:
+- Filter by Pending, Approved, and Rejected.
+
+Payment History:
+- Filter by date and payment method.
+
+Design all filters using dark dropdowns, chips, and segmented controls.
+
+Do not add unnecessary complicated filtering.
+
+---
+
+# PART 12: ANIMATIONS AND MICRO-INTERACTIONS
+
+Use subtle, purposeful animations.
+
+Recommended:
+
+- Smooth screen transitions.
+- Small card entrance animations.
+- Subtle button press feedback.
+- Smooth progress-bar animations.
+- Animated loading indicators.
+- Gentle active navigation transitions.
+- Expand/collapse animations.
+- Subtle lime glow for important active elements.
+
+Avoid:
+- Excessive bouncing.
+- Continuous distracting animations.
+- Strong neon flashing.
+- Heavy blur effects.
+- Excessive shadows.
+- Animations that reduce performance.
+
+The application should remain smooth on budget and mid-range Android devices.
+
+---
+
+# PART 13: SPACING, LAYOUT, AND RESPONSIVENESS
+
+Use a consistent spacing system based on 4dp increments.
+
+Recommended spacing:
+
+- 4dp: Very small internal spacing.
+- 8dp: Compact spacing.
+- 12dp: Standard element spacing.
+- 16dp: Card padding and section spacing.
+- 20dp: Larger section separation.
+- 24dp: Major content separation.
+- 32dp: Large visual spacing.
+
+Layout rules:
+
+- Respect Android status bar insets.
+- Respect navigation bar and gesture insets.
+- Avoid content overlapping system bars.
+- Avoid horizontal overflow.
+- Prevent text clipping.
+- Use vertical scrolling for long screens.
+- Maintain readable card sizes.
+- Support different screen densities.
+- Support smaller Android devices.
+- Use adaptive layouts where necessary.
+
+Test the UI at approximately:
+- 360dp width.
+- 375dp width.
+- 393dp width.
+- 768dp width where appropriate.
+
+Do not make the desktop/tablet layout simply a stretched mobile layout.
+
+---
+
+# PART 14: DARK THEME CONSISTENCY
+
+The entire application must remain dark.
+
+Apply the theme consistently to:
+
+- Every screen.
+- Dialogs.
+- Bottom sheets.
+- Date pickers.
+- Dropdowns.
+- Navigation.
+- Input fields.
+- Menus.
+- Notifications.
+- Loading screens.
+- Empty states.
+- Error states.
+- Confirmation dialogs.
+
+Do not allow random white backgrounds or default light Material components.
+
+Use the Electric Lime design tokens everywhere.
+
+The default application appearance must be this Premium Dark theme, regardless of the device's light/dark system setting.
+
+---
+
+# PART 15: TECHNICAL IMPLEMENTATION REQUIREMENTS
+
+The existing application is a native Android Kotlin application.
+
+If the project uses Jetpack Compose:
+- Use the existing Compose architecture.
+- Implement a centralized Material 3 dark color scheme.
+- Build reusable composables.
+- Use consistent shape definitions.
+- Keep state management in the existing architecture.
+- Preserve ViewModels and repositories.
+
+If the project uses XML:
+- Use the existing XML architecture.
+- Centralize colors, dimensions, typography, and styles.
+- Create reusable drawable resources and layouts.
+- Preserve existing Activity and Fragment architecture.
+
+Do not migrate between XML and Compose just for the redesign.
+
+Avoid unnecessary dependencies.
+
+Use the existing Firebase integrations.
+
+The Firebase project must remain unchanged and continue using the existing free Spark plan configuration.
+
+Do not introduce paid Firebase services or mandatory paid APIs.
+
+Keep all sensitive business operations and authorization checks in the existing trusted backend/security architecture.
+
+Do not rely on UI visibility alone for security.
+
+---
+
+# PART 16: DATA AND SECURITY PROTECTION
+
+This is extremely important.
+
+NEVER:
+
+1. Delete the existing Firebase project.
+2. Create a new Firebase project.
+3. Change the working authentication system.
+4. Replace the current login method.
+5. Delete existing users.
+6. Delete customer or admin records.
+7. Delete billing or payment history.
+8. Change Firestore collections unnecessarily.
+9. Replace actual database records with dummy data.
+10. Modify financial calculations for visual convenience.
+11. Change Owner/Admin/Customer permissions.
+12. Remove working features.
+13. Weaken Firestore Security Rules.
+14. Expose another customer's private information.
+15. Combine lifetime security deposits with regular monthly payments.
+
+The redesign must preserve existing real data and functionality.
+
+All dashboard values must be dynamically loaded from the existing data sources.
+
+If a value is unavailable, show a proper empty or unavailable state instead of fabricated numbers.
+
+---
+
+# PART 17: IMPLEMENTATION WORKFLOW
+
+Work in the following sequence.
+
+## Phase 1: Full Project Audit
+
+Inspect all existing screens, components, navigation, and theme resources.
+
+Create an internal implementation checklist.
+
+Do not start replacing screens before understanding their dependencies.
+
+## Phase 2: Design System Foundation
+
+Implement:
+- Centralized colors.
+- Typography.
+- Spacing.
+- Shapes.
+- Borders.
+- Shadows.
+- Icon styles.
+- Reusable components.
+
+Make sure the design tokens are easy to maintain.
+
+## Phase 3: Shared Component Redesign
+
+Update shared:
+- Buttons.
+- Cards.
+- Input fields.
+- Status badges.
+- Navigation.
+- Dialogs.
+- Bottom sheets.
+- Loading indicators.
+
+## Phase 4: Customer Screens
+
+Redesign the complete Customer experience.
+
+Verify that all existing actions still work.
+
+## Phase 5: Admin Screens
+
+Redesign all Admin screens and operational workflows.
+
+Verify approval, billing, customer management, and payment workflows.
+
+## Phase 6: Owner Screens
+
+Redesign Owner dashboard and management screens.
+
+Verify role-based access and navigation.
+
+## Phase 7: Forms and Financial Screens
+
+Carefully redesign all financial forms and statements.
+
+Do not change any underlying calculations.
+
+## Phase 8: Quality Assurance
+
+Run the application and verify every important screen.
+
+Fix:
+- Inconsistent colors.
+- Inconsistent spacing.
+- Wrong typography.
+- Broken navigation.
+- Text overflow.
+- Unintended white surfaces.
+- Misaligned components.
+- Missing loading states.
+- Incorrect empty states.
+- Broken interactions.
+- Build and compilation errors.
+
+---
+
+# PART 18: FINAL ACCEPTANCE CHECKLIST
+
+Before considering the task complete, verify all of the following.
+
+### Visual Quality
+- [ ] Entire application uses Electric Lime Premium Dark theme.
+- [ ] No random orange, purple, or unrelated accent colors remain.
+- [ ] Typography is consistent.
+- [ ] Cards and buttons have consistent shapes.
+- [ ] Dashboard matches the attached visual reference.
+- [ ] All screens look like part of one application.
+- [ ] Small text remains readable.
+- [ ] No layout overflow or clipping.
+- [ ] All dialogs and forms use dark styling.
+
+### Functionality
+- [ ] Login works.
+- [ ] Registration works.
+- [ ] Customer approval works.
+- [ ] Owner and Admin navigation works.
+- [ ] Customer dashboard loads actual data.
+- [ ] Monthly billing works.
+- [ ] Payment entry works.
+- [ ] Extra food submission works.
+- [ ] Multiple food items work.
+- [ ] Extra food approval works.
+- [ ] Absence requests work.
+- [ ] Maximum 5 deductible absence days per billing month is preserved.
+- [ ] Security deposit remains separate.
+- [ ] Deposit refund functionality works.
+- [ ] Membership closure works.
+- [ ] Historical billing remains correct.
+- [ ] Notifications work.
+- [ ] Firestore data remains intact.
+- [ ] Role-based access remains secure.
+
+### Performance
+- [ ] No unnecessary heavy dependencies.
+- [ ] No major UI rendering lag.
+- [ ] Animations are smooth.
+- [ ] Lists remain responsive.
+- [ ] Application compiles successfully.
+
+---
+
+# FINAL INSTRUCTION
+
+Actually implement the redesign in the existing project.
+
+Do not stop after generating a design description.
+
+Do not create only a sample dashboard and leave other screens unchanged.
+
+Do not replace the application with static mockups.
+
+Redesign every existing screen and component while preserving all business functionality.
+
+Use the attached reference image as the visual direction, not as a literal layout that must be copied everywhere.
+
+The final result should be a cohesive, elegant, premium-quality Android Mess Management application with:
+
+- Near-black charcoal foundation.
+- Electric Lime primary accent.
+- Cyan secondary highlights.
+- Space Grotesk and Sora typography.
+- Modern financial dashboard.
+- Beautiful dark cards.
+- Consistent forms.
+- Clean navigation.
+- Professional Owner, Admin, and Customer experiences.
+
+**Priority order:**
+
+1. Preserve all existing functionality and data.
+2. Establish a consistent design system.
+3. Implement the complete UI redesign.
+4. Verify every screen and workflow.
+5. Fix all remaining visual and technical issues.
+
+Do not claim completion unless the implementation has actually been applied and the project has been checked for errors.

@@ -1,0 +1,1865 @@
+package com.example.ui.customer
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.HourglassTop
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.Phone
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.ReportProblem
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import com.example.data.model.BillingType
+import com.example.data.model.CustomerProfile
+import com.example.data.model.MealPackage
+import com.example.data.model.RefundRecord
+import com.example.data.model.SecurityDeposit
+import com.example.ui.auth.updateCustomerPassword
+import com.example.ui.components.CustomerAvatar
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.IsoDatePickerField
+import com.example.ui.components.MessCard
+import com.example.ui.components.PaymentSenderInputField
+import com.example.ui.components.SectionHeader
+import com.example.ui.components.StatusBadge
+import com.example.ui.theme.DangerLight
+import com.example.ui.theme.EmeraldBg
+import com.example.ui.theme.EmeraldLight
+import com.example.ui.theme.InfoLight
+import com.example.ui.theme.SecondaryCyan
+import com.example.ui.theme.SemanticDanger
+import com.example.ui.theme.SemanticSuccess
+import com.example.ui.theme.SemanticWarning
+import com.example.ui.theme.WarningLight
+import com.example.ui.viewmodel.CustomerDashboardData
+import com.example.util.BillingCalculator
+import com.example.util.MessLabels
+import com.example.util.PhoneUtils
+import com.example.util.tr
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
+
+@Composable
+fun CustomerBillingTypeSelectionScreen(
+    customer: CustomerProfile,
+    packages: List<MealPackage>,
+    isBangla: Boolean,
+    isSubmitting: Boolean,
+    onSelectBillingType: (BillingType) -> Unit,
+    onSignOut: () -> Unit
+) {
+    BackHandler(enabled = true) { }
+
+    var selectedType by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val activePackages = remember(packages) {
+        packages
+            .filter { it.active && it.pricePoisha > 0L }
+            .sortedWith(compareBy<MealPackage> { it.mealsPerDay }.thenBy { it.pricePoisha })
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .widthIn(max = 600.dp)
+            .fillMaxSize()
+            .testTag("billing_type_selection_screen"),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            MessCard(
+                containerColor = EmeraldBg,
+                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(EmeraldLight),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AccountCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = if (isBangla) {
+                                "আপনি কোন পদ্ধতিতে খাবারের হিসাব রাখতে চান?"
+                            } else {
+                                "How would you like to keep track of your meal bill?"
+                            },
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "${customer.fullName}${if (customer.phone.isNotBlank()) " • ${customer.phone}" else ""}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = tr(
+                        "Choose your billing system once before completing setup. No option is pre-selected.",
+                        "সেটআপ সম্পন্ন করার আগে আপনার পছন্দের বিলিং পদ্ধতি নির্বাচন করুন।",
+                        isBangla
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        item {
+            val isMonthlySelected = selectedType == BillingType.MONTHLY_PACKAGE.key
+            MessCard(
+                onClick = { if (!isSubmitting) selectedType = BillingType.MONTHLY_PACKAGE.key },
+                containerColor = if (isMonthlySelected) EmeraldBg else MaterialTheme.colorScheme.surface,
+                borderColor = if (isMonthlySelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                modifier = Modifier.testTag("billing_type_option_monthly")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    RadioButton(
+                        selected = isMonthlySelected,
+                        onClick = if (!isSubmitting) {
+                            { selectedType = BillingType.MONTHLY_PACKAGE.key }
+                        } else null
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = MessLabels.billingType(BillingType.MONTHLY_PACKAGE, isBangla),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isMonthlySelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = tr(
+                                "Eat meals under a fixed monthly package with daily accrual and absence adjustments.",
+                                "নির্দিষ্ট মাসিক প্যাকেজ অনুযায়ী খাবার গ্রহণ করুন।",
+                                isBangla
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (activePackages.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                activePackages.forEach { pkg ->
+                                    val pkgTitle = if (isBangla) pkg.nameBn.ifBlank { pkg.name } else pkg.name
+                                    Text(
+                                        text = "• $pkgTitle — ${BillingCalculator.formatBdt(pkg.pricePoisha)}/${tr("month", "মাস", isBangla)}",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "• 2 Meals — ৳3,200/${tr("month", "মাস", isBangla)}\n• 3 Meals — ৳3,800/${tr("month", "মাস", isBangla)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            val isDailySelected = selectedType == BillingType.DAILY_ITEMIZED.key
+            MessCard(
+                onClick = { if (!isSubmitting) selectedType = BillingType.DAILY_ITEMIZED.key },
+                containerColor = if (isDailySelected) EmeraldBg else MaterialTheme.colorScheme.surface,
+                borderColor = if (isDailySelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                modifier = Modifier.testTag("billing_type_option_daily")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    RadioButton(
+                        selected = isDailySelected,
+                        onClick = if (!isSubmitting) {
+                            { selectedType = BillingType.DAILY_ITEMIZED.key }
+                        } else null
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = MessLabels.billingType(BillingType.DAILY_ITEMIZED, isBangla),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDailySelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = tr(
+                                "Record each meal or food item you eat every day and pay only for what you ordered at month end.",
+                                "প্রতিদিন যে খাবার খাবেন, সেই খাবারের বিল লিখে রাখুন। মাস শেষে মোট বিল পরিশোধ করুন।",
+                                isBangla
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = tr(
+                                "No fixed monthly package fee • Pay per food item recorded",
+                                "কোনো নির্দিষ্ট মাসিক প্যাকেজ নেই • প্রতিদিনের খাবারের দাম অনুযায়ী বিল",
+                                isBangla
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            val chosen = BillingType.fromRaw(selectedType)
+            Button(
+                onClick = { if (chosen != null && !isSubmitting) onSelectBillingType(chosen) },
+                enabled = !isSubmitting && chosen != null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("billing_type_continue_button")
+            ) {
+                if (isSubmitting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text(tr("Continue", "পরবর্তী ধাপ", isBangla))
+                }
+            }
+        }
+
+        item {
+            OutlinedButton(
+                onClick = onSignOut,
+                enabled = !isSubmitting,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("billing_type_sign_out_button")
+            ) {
+                Text(tr("Sign Out", "সাইন আউট", isBangla))
+            }
+        }
+    }
+}
+
+@Composable
+fun CustomerFirstTimeAdvanceScreen(
+    customer: CustomerProfile,
+    packages: List<MealPackage>,
+    isBangla: Boolean,
+    isSubmitting: Boolean,
+    uploadProgress: Float? = null,
+    uploadError: String? = null,
+    onClearUploadError: () -> Unit = {},
+    isResubmission: Boolean = false,
+    initialDepositPoisha: Long = 0L,
+    initialMealStartDate: String = "",
+    initialPaymentMethod: String = "cash",
+    rejectionReason: String? = null,
+    onCancelResubmission: (() -> Unit)? = null,
+    onSubmitResubmission: ((BillingType, MealPackage?, Long, String, String, String?, Uri?) -> Unit)? = null,
+    onSubmitAdvanceSetup: (MealPackage?, Long, String, String, String?, Uri) -> Unit,
+    onSignOut: () -> Unit
+) {
+    // Prevent accidental back navigation past mandatory initial security deposit entry
+    BackHandler(enabled = true) {
+        if (isResubmission && !isSubmitting && onCancelResubmission != null) {
+            onCancelResubmission()
+        }
+    }
+
+    var chosenBillingTypeKey by rememberSaveable(customer.id, isResubmission) {
+        mutableStateOf(customer.effectiveBillingType().key)
+    }
+    val effectiveBillingType = BillingType.fromRaw(chosenBillingTypeKey) ?: customer.effectiveBillingType()
+    val isDailyItemized = effectiveBillingType == BillingType.DAILY_ITEMIZED
+    val packageOptions = remember(packages) {
+        packages
+            .filter { it.active && it.pricePoisha > 0L }
+            .sortedWith(
+                compareBy<MealPackage> { it.mealsPerDay }
+                    .thenBy { it.pricePoisha }
+                    .thenBy { it.name }
+            )
+    }
+
+    val hasExistingPhoto = !customer.profileImageUrl.isNullOrBlank()
+    var selectedPhotoUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var selectedPackageId by rememberSaveable(customer.id, isResubmission) {
+        mutableStateOf(if (isResubmission) customer.packageId.takeIf { it.isNotBlank() } else null)
+    }
+    var amountStr by rememberSaveable(customer.id, isResubmission) {
+        mutableStateOf(
+            if (isResubmission && initialDepositPoisha >= 100L) {
+                val taka = initialDepositPoisha / 100L
+                val rem = initialDepositPoisha % 100L
+                if (rem == 0L) taka.toString() else "${taka}.${rem.toString().padStart(2, '0')}"
+            } else ""
+        )
+    }
+    var mealStartingDate by rememberSaveable(customer.id, isResubmission) {
+        mutableStateOf(
+            if (isResubmission && BillingCalculator.isValidIsoDate(initialMealStartDate)) {
+                initialMealStartDate
+            } else {
+                BillingCalculator.todayDate()
+            }
+        )
+    }
+    var paymentMethod by rememberSaveable(customer.id, isResubmission) {
+        mutableStateOf(if (isResubmission && initialPaymentMethod.isNotBlank()) initialPaymentMethod else "cash")
+    }
+    var txRef by rememberSaveable { mutableStateOf("") }
+    var showSenderError by remember { mutableStateOf(false) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            selectedPhotoUri = uri
+            validationError = null
+            onClearUploadError()
+        }
+    }
+
+    val selectedPackage = packageOptions.firstOrNull { it.id == selectedPackageId }
+    val parsedPoisha = BillingCalculator.takaToPoisha(amountStr) ?: 0L
+
+    LazyColumn(
+        modifier = Modifier
+            .widthIn(max = 600.dp)
+            .fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        if (isResubmission) {
+            item {
+                MessCard(
+                    containerColor = DangerLight.copy(alpha = 0.35f),
+                    borderColor = SemanticDanger.copy(alpha = 0.45f),
+                    modifier = Modifier.testTag("resubmit_rejection_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ReportProblem,
+                            contentDescription = null,
+                            tint = SemanticDanger,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Text(
+                            text = tr("Previous Deposit Request Rejected", "পূর্ববর্তী জামানতের আবেদন প্রত্যাখ্যাত", isBangla),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = SemanticDanger
+                        )
+                    }
+                    if (!rejectionReason.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "${tr("Reason", "কারণ", isBangla)}: $rejectionReason",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = tr(
+                            "Update your details below and submit a new Security Deposit request for Admin review.",
+                            "নিচের তথ্য সংশোধন করে অ্যাডমিনের পর্যালোচনার জন্য পুনরায় জামানতের আবেদন পাঠান।",
+                            isBangla
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        item {
+            MessCard(
+                containerColor = EmeraldBg,
+                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(EmeraldLight),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Payments,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = if (isResubmission) {
+                                tr("Re-Submit Security Deposit", "পুনরায় জামানত আবেদন", isBangla)
+                            } else if (isDailyItemized) {
+                                tr("Profile & Security Deposit Setup", "প্রোফাইল ও জামানত সেটআপ", isBangla)
+                            } else {
+                                tr("Membership & Deposit Setup", "প্যাকেজ ও জামানত সেটআপ", isBangla)
+                            },
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${customer.fullName}${if (customer.phone.isNotBlank()) " • ${customer.phone}" else ""}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = if (isDailyItemized) {
+                        tr(
+                            "Upload your profile photo, enter your refundable Security Deposit / জামানত (BDT), and pick your Daily Bill starting date.",
+                            "আপনার প্রোফাইল ছবি আপলোড করুন, ফেরতযোগ্য জামানত (৳) এবং দৈনিক বিল শুরুর তারিখ দিন।",
+                            isBangla
+                        )
+                    } else {
+                        tr(
+                            "Upload your profile photo, select your daily meal package, enter your refundable Security Deposit / জামানত (BDT), and pick your meal starting date.",
+                            "আপনার প্রোফাইল ছবি আপলোড করুন, দৈনিক খাবার প্যাকেজ নির্বাচন করুন, ফেরতযোগ্য জামানত (৳) এবং খাবার শুরুর তারিখ দিন।",
+                            isBangla
+                        )
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+
+        if (isResubmission) {
+            item {
+                MessCard {
+                    Text(
+                        text = tr("Billing System", "বিলিং সিস্টেম", isBangla),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(listOf(BillingType.MONTHLY_PACKAGE, BillingType.DAILY_ITEMIZED)) { bt ->
+                            FilterChip(
+                                selected = effectiveBillingType == bt,
+                                onClick = {
+                                    if (!isSubmitting) {
+                                        chosenBillingTypeKey = bt.key
+                                        validationError = null
+                                    }
+                                },
+                                label = { Text(MessLabels.billingType(bt, isBangla)) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = EmeraldLight,
+                                    selectedLabelColor = MaterialTheme.colorScheme.primary
+                                ),
+                                modifier = Modifier.testTag("resubmit_billing_type_${bt.key}")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            MessCard(
+                borderColor = if (selectedPhotoUri == null && validationError != null) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.outline
+                }
+            ) {
+                Text(
+                    text = tr("1. Profile Picture *", "১. প্রোফাইল ছবি *", isBangla),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = tr(
+                        "Required so mess management can identify you easily.",
+                        "মেস পরিচালনার সুবিধার্থে আপনার একটি স্পষ্ট ছবি আপলোড করা বাধ্যতামূলক।",
+                        isBangla
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    if (selectedPhotoUri != null || (isResubmission && hasExistingPhoto)) {
+                        CustomerAvatar(
+                            name = customer.fullName,
+                            imageUrl = selectedPhotoUri?.toString() ?: customer.profileImageUrl,
+                            size = 88.dp,
+                            modifier = Modifier.testTag("setup_photo_preview")
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(88.dp)
+                                .clip(CircleShape)
+                                .background(EmeraldBg)
+                                .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), CircleShape)
+                                .testTag("setup_photo_placeholder"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.PhotoCamera,
+                                contentDescription = tr("Profile photo required", "প্রোফাইল ছবি প্রয়োজন", isBangla),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            enabled = !isSubmitting,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("setup_choose_photo_button")
+                        ) {
+                            Text(
+                                if (selectedPhotoUri == null) {
+                                    tr("Choose Photo", "ছবি নির্বাচন করুন", isBangla)
+                                } else {
+                                    tr("Change Photo", "ছবি পরিবর্তন করুন", isBangla)
+                                }
+                            )
+                        }
+                        if (selectedPhotoUri != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    selectedPhotoUri = null
+                                    validationError = null
+                                    onClearUploadError()
+                                },
+                                enabled = !isSubmitting,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("setup_remove_photo_button")
+                            ) {
+                                Text(tr("Remove Photo", "ছবি সরান", isBangla))
+                            }
+                        }
+                    }
+                }
+                if (isSubmitting && uploadProgress != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { uploadProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val pct = (uploadProgress.coerceIn(0f, 1f) * 100).toInt()
+                    Text(
+                        text = if (pct >= 98) {
+                            tr("Saving profile & setup...", "তথ্য সংরক্ষণ হচ্ছে...", isBangla)
+                        } else {
+                            tr("Uploading profile photo... $pct%", "প্রোফাইল ছবি আপলোড হচ্ছে... $pct%", isBangla)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+
+        if (!isDailyItemized) {
+            item {
+                MessCard {
+                    Text(
+                        text = tr("2. Select Meal Package *", "২. খাবার প্যাকেজ নির্বাচন করুন *", isBangla),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = tr(
+                            "Monthly rate is billed daily based on your active days.",
+                            "সক্রিয় দিনের ওপর ভিত্তি করে দৈনিক হিসাব অনুযায়ী বিল হবে।",
+                            isBangla
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    if (packageOptions.isEmpty()) {
+                        EmptyStateCard(
+                            title = tr(
+                                "No active meal packages available",
+                                "কোনো সক্রিয় খাবার প্যাকেজ পাওয়া যায়নি",
+                                isBangla
+                            ),
+                            subtitle = tr(
+                                "No active meal packages are currently available. Please contact the Mess Owner or Admin to configure packages before completing setup.",
+                                "বর্তমানে কোনো সক্রিয় খাবার প্যাকেজ নেই। সেটআপ সম্পন্ন করার আগে অনুগ্রহ করে মেস মালিক বা অ্যাডমিনের সাথে যোগাযোগ করুন।",
+                                isBangla
+                            )
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            packageOptions.forEach { pkg ->
+                                val isSelected = selectedPackageId == pkg.id
+                                val dailyRatePoisha = BillingCalculator.calculateCumulativePackagePoisha(pkg.pricePoisha, 1, 30)
+                                val includedLabel = pkg.includedMeals.joinToString(" + ") { MessLabels.mealType(it, isBangla) }
+                                MessCard(
+                                    onClick = {
+                                        if (!isSubmitting) {
+                                            selectedPackageId = pkg.id
+                                            validationError = null
+                                        }
+                                    },
+                                    containerColor = if (isSelected) EmeraldBg else MaterialTheme.colorScheme.surface,
+                                    borderColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                    modifier = Modifier.testTag("setup_package_${pkg.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        RadioButton(
+                                            selected = isSelected,
+                                            onClick = if (!isSubmitting) {
+                                                {
+                                                    selectedPackageId = pkg.id
+                                                    validationError = null
+                                                }
+                                            } else null
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (isBangla) pkg.nameBn else pkg.name,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "${pkg.mealsPerDay} ${tr("meals/day", "বেলা/দিন", isBangla)}${if (includedLabel.isNotBlank()) " • $includedLabel" else ""}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (!pkg.description.isNullOrBlank()) {
+                                                Text(
+                                                    text = pkg.description,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Text(
+                                                text = "${BillingCalculator.formatBdt(dailyRatePoisha)}/${tr("day", "দিন", isBangla)} (${tr("÷ 30 days", "÷ ৩০ দিন", isBangla)})",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                text = BillingCalculator.formatBdt(pkg.pricePoisha),
+                                                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                text = tr("per month", "প্রতি মাস", isBangla),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            MessCard {
+                Text(
+                    text = if (isDailyItemized) {
+                        tr("2. Security Deposit & Starting Date", "২. জামানত ও শুরুর তারিখ", isBangla)
+                    } else {
+                        tr("3. Security Deposit & Meal Start Date", "৩. জামানত ও খাবার শুরুর তারিখ", isBangla)
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+
+                OutlinedTextField(
+                    value = amountStr,
+                    onValueChange = { input ->
+                        amountStr = input.filter { ch -> ch.isDigit() || ch == '.' }
+                        validationError = null
+                    },
+                    enabled = !isSubmitting,
+                    label = { Text(tr("Security Deposit / জামানত (BDT / ৳)", "জামানতের পরিমাণ (টাকা / ৳)", isBangla)) },
+                    placeholder = { Text(tr("e.g. 2000", "যেমন ২০০০", isBangla)) },
+                    prefix = { Text("৳ ") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("initial_advance_amount_input")
+                )
+                if (parsedPoisha >= 100L) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "${tr("Security Deposit", "জামানত", isBangla)}: ${BillingCalculator.formatBdt(parsedPoisha)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                IsoDatePickerField(
+                    label = if (isDailyItemized) {
+                        tr("Starting Date", "শুরুর তারিখ", isBangla)
+                    } else {
+                        tr("Meal Starting Date", "খাবার শুরুর তারিখ", isBangla)
+                    },
+                    value = mealStartingDate,
+                    onDateSelected = {
+                        mealStartingDate = it
+                        validationError = null
+                    },
+                    enabled = !isSubmitting,
+                    isBangla = isBangla,
+                    testTagPrefix = "initial_meal_start_date"
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = tr("Payment Method", "পেমেন্টের মাধ্যম", isBangla),
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("cash", "bkash", "nagad", "rocket", "bank_transfer")) { m ->
+                        FilterChip(
+                            selected = paymentMethod == m,
+                            onClick = {
+                                if (!isSubmitting && paymentMethod != m) {
+                                    paymentMethod = m
+                                    showSenderError = false
+                                    validationError = null
+                                    if (m == "cash") txRef = ""
+                                }
+                            },
+                            label = { Text(MessLabels.paymentMethod(m, isBangla)) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = EmeraldLight,
+                                selectedLabelColor = MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier.testTag("deposit_payment_method_$m")
+                        )
+                    }
+                }
+
+                if (MessLabels.paymentSenderSpec(paymentMethod).requiresSender) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    PaymentSenderInputField(
+                        method = paymentMethod,
+                        value = txRef,
+                        onValueChange = {
+                            txRef = it
+                            showSenderError = false
+                            validationError = null
+                        },
+                        isBangla = isBangla,
+                        showValidationError = showSenderError,
+                        testTagPrefix = "deposit_payment_sender"
+                    )
+                }
+
+                val displayError = validationError ?: uploadError
+                if (displayError != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = displayError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("initial_advance_error_text")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Button(
+                    onClick = {
+                        val photoUri = selectedPhotoUri
+                        val amountPoisha = BillingCalculator.takaToPoisha(amountStr)
+                        onClearUploadError()
+                        when {
+                            photoUri == null && !(isResubmission && hasExistingPhoto) -> {
+                                validationError = tr(
+                                    "Please upload a profile picture before submitting.",
+                                    "জমা দেওয়ার আগে অনুগ্রহ করে একটি প্রোফাইল ছবি আপলোড করুন।",
+                                    isBangla
+                                )
+                            }
+                            !isDailyItemized && packageOptions.isEmpty() -> {
+                                validationError = tr(
+                                    "No active meal packages are available. Please contact the Mess Owner or Admin.",
+                                    "কোনো সক্রিয় খাবার প্যাকেজ পাওয়া যায়নি। অনুগ্রহ করে অ্যাডমিনের সাথে যোগাযোগ করুন।",
+                                    isBangla
+                                )
+                            }
+                            !isDailyItemized && selectedPackage == null -> {
+                                validationError = tr(
+                                    "Please select a meal package before submitting.",
+                                    "জমা দেওয়ার আগে অনুগ্রহ করে একটি খাবার প্যাকেজ নির্বাচন করুন।",
+                                    isBangla
+                                )
+                            }
+                            amountPoisha == null || amountPoisha < 100L -> {
+                                validationError = tr(
+                                    "Please enter a valid security deposit amount of at least ৳1.",
+                                    "অনুগ্রহ করে কমপক্ষে ৳১ বা তার বেশি সঠিক জামানতের পরিমাণ দিন।",
+                                    isBangla
+                                )
+                            }
+                            amountPoisha > 100_000_000L -> {
+                                validationError = tr(
+                                    "Security deposit exceeds the allowed maximum.",
+                                    "জামানতের পরিমাণ অনুমোদিত সীমার চেয়ে বেশি।",
+                                    isBangla
+                                )
+                            }
+                            !BillingCalculator.isValidIsoDate(mealStartingDate) -> {
+                                validationError = tr(
+                                    "Please select a valid starting date.",
+                                    "অনুগ্রহ করে শুরুর সঠিক তারিখ নির্বাচন করুন।",
+                                    isBangla
+                                )
+                            }
+                            !MessLabels.isValidPaymentSender(paymentMethod, txRef) -> {
+                                showSenderError = true
+                                val spec = MessLabels.paymentSenderSpec(paymentMethod)
+                                validationError = if (isBangla) spec.validationErrorBn else spec.validationErrorEn
+                            }
+                            isResubmission && onSubmitResubmission != null -> {
+                                validationError = null
+                                onSubmitResubmission(
+                                    effectiveBillingType,
+                                    if (isDailyItemized) null else selectedPackage,
+                                    amountPoisha,
+                                    mealStartingDate,
+                                    paymentMethod,
+                                    if (paymentMethod == "cash") null else txRef.trim().takeIf { it.isNotEmpty() },
+                                    photoUri
+                                )
+                            }
+                            photoUri != null -> {
+                                validationError = null
+                                onSubmitAdvanceSetup(
+                                    if (isDailyItemized) null else selectedPackage,
+                                    amountPoisha,
+                                    mealStartingDate,
+                                    paymentMethod,
+                                    if (paymentMethod == "cash") null else txRef.trim().takeIf { it.isNotEmpty() },
+                                    photoUri
+                                )
+                            }
+                        }
+                    },
+                    enabled = !isSubmitting && (isDailyItemized || packageOptions.isNotEmpty()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("initial_advance_submit_button")
+                ) {
+                    if (isSubmitting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        val pctText = uploadProgress?.let { " ${(it.coerceIn(0f, 1f) * 100).toInt()}%" } ?: ""
+                        Text(tr("Saving$pctText...", "সংরক্ষণ হচ্ছে$pctText...", isBangla))
+                    } else if (uploadError != null) {
+                        Text(tr("Retry Submit", "পুনরায় চেষ্টা করুন", isBangla))
+                    } else if (isResubmission) {
+                        Text(tr("Re-Submit Security Deposit", "পুনরায় জামানত জমা দিন", isBangla))
+                    } else if (isDailyItemized) {
+                        Text(tr("Submit Profile & Security Deposit", "প্রোফাইল ও জামানত জমা দিন", isBangla))
+                    } else {
+                        Text(tr("Submit Package & Security Deposit", "প্যাকেজ ও জামানত জমা দিন", isBangla))
+                    }
+                }
+            }
+        }
+
+        if (isResubmission && onCancelResubmission != null) {
+            item {
+                OutlinedButton(
+                    onClick = onCancelResubmission,
+                    enabled = !isSubmitting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("resubmit_cancel_button")
+                ) {
+                    Text(tr("Back", "ফিরে যান", isBangla))
+                }
+            }
+        }
+
+        item {
+            OutlinedButton(
+                onClick = onSignOut,
+                enabled = !isSubmitting,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("initial_advance_sign_out_button")
+            ) {
+                Text(tr("Sign Out", "সাইন আউট", isBangla))
+            }
+        }
+    }
+}
+
+@Composable
+fun SecurityDepositSummaryCard(
+    customer: CustomerProfile,
+    securityDeposit: SecurityDeposit?,
+    refunds: List<RefundRecord> = emptyList(),
+    isBangla: Boolean
+) {
+    val originalDeposit = securityDeposit?.originalAmountPoisha ?: customer.effectiveSecurityDepositPoisha()
+    val refundedAmount = securityDeposit?.refundedAmountPoisha ?: customer.securityDepositRefundedPoisha
+    val remainingHeld = securityDeposit?.remainingAmountPoisha ?: customer.effectiveRemainingDepositPoisha()
+    val depositStatus = securityDeposit?.status ?: customer.securityDepositStatus.ifBlank { "held" }
+    val depositDate = securityDeposit?.depositDate?.ifBlank { null }
+        ?: customer.securityDepositDate.ifBlank { customer.joiningDate }
+    val startDate = customer.mealStartingDate.ifBlank { customer.joiningDate }
+    val refundDate = securityDeposit?.refundDate?.ifBlank { null } ?: customer.securityDepositRefundDate
+
+    MessCard(containerColor = EmeraldBg.copy(alpha = 0.45f)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = tr("Security Deposit / জামানত", "জামানত (Security Deposit)", isBangla),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            StatusBadge(status = depositStatus, isBangla = isBangla)
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = tr(
+                "Lifetime refundable deposit • kept separate from monthly billing",
+                "আজীবন ফেরতযোগ্য জামানত • মাসিক বিল থেকে সম্পূর্ণ আলাদা",
+                isBangla
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        DepositDetailRow(
+            label = tr("Original Deposit", "মূল জামানত", isBangla),
+            value = BillingCalculator.formatBdt(originalDeposit),
+            valueColor = MaterialTheme.colorScheme.primary,
+            bold = true
+        )
+        DepositDetailRow(
+            label = tr("Deposit Date", "জমার তারিখ", isBangla),
+            value = BillingCalculator.formatDisplayDate(depositDate)
+        )
+        DepositDetailRow(
+            label = if (customer.isDailyItemized()) {
+                tr("Starting Date", "শুরুর তারিখ", isBangla)
+            } else {
+                tr("Meal Starting Date", "খাবার শুরুর তারিখ", isBangla)
+            },
+            value = BillingCalculator.formatDisplayDate(startDate)
+        )
+        if (refundedAmount > 0L) {
+            DepositDetailRow(
+                label = tr("Refunded Amount", "ফেরতকৃত পরিমাণ", isBangla),
+                value = BillingCalculator.formatBdt(refundedAmount),
+                valueColor = SemanticSuccess
+            )
+            if (refundDate.isNotBlank()) {
+                DepositDetailRow(
+                    label = tr("Refund Date", "ফেরতের তারিখ", isBangla),
+                    value = BillingCalculator.formatDisplayDate(refundDate)
+                )
+            }
+        }
+        DepositDetailRow(
+            label = tr("Remaining Held", "বর্তমানে সংরক্ষিত", isBangla),
+            value = BillingCalculator.formatBdt(remainingHeld),
+            valueColor = if (remainingHeld > 0L) MaterialTheme.colorScheme.primary else SemanticSuccess,
+            bold = true
+        )
+        val depositRefunds = refunds.filter { it.refundType == "security_deposit" }
+        if (depositRefunds.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            depositRefunds.forEach { ref ->
+                Text(
+                    text = "• ${BillingCalculator.formatDisplayDate(ref.refundDate)}: ${BillingCalculator.formatBdt(ref.amountPoisha)} (${MessLabels.paymentMethod(ref.refundMethod, isBangla)})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DepositDetailRow(
+    label: String,
+    value: String,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface,
+    bold: Boolean = false
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold,
+            color = valueColor
+        )
+    }
+}
+
+@Composable
+fun CustomerPendingScreen(
+    data: CustomerDashboardData,
+    customer: CustomerProfile,
+    isBangla: Boolean,
+    isSubmitting: Boolean,
+    onUpdateContact: (String, String, () -> Unit) -> Unit,
+    onChangePhoneNumber: ((String, String, () -> Unit) -> Unit)? = null,
+    onToggleLanguage: (Boolean) -> Unit = {},
+    onSignOut: () -> Unit
+) {
+    val authUser = remember { Firebase.auth.currentUser }
+    val registeredLoginPhone = remember(authUser) { PhoneUtils.extractPhoneFromInternalEmail(authUser?.email) }
+    val isPhonePasswordAccount = registeredLoginPhone != null
+
+    var fullName by remember(customer.fullName) { mutableStateOf(customer.fullName) }
+    var phone by remember(customer.phone, registeredLoginPhone) {
+        mutableStateOf(customer.phone.ifBlank { registeredLoginPhone ?: "" })
+    }
+    var contactValidationError by remember { mutableStateOf<String?>(null) }
+    var showChangePhoneDialog by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = Modifier
+            .widthIn(max = 600.dp)
+            .fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            MessCard(
+                containerColor = WarningLight.copy(alpha = 0.45f),
+                borderColor = SemanticWarning.copy(alpha = 0.45f)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        CustomerAvatar(
+                            name = customer.fullName,
+                            imageUrl = customer.profileImageUrl,
+                            size = 48.dp
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = tr("Account Pending Approval", "অ্যাকাউন্ট অনুমোদনের অপেক্ষায়", isBangla),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = tr(
+                                    "Your registration is received",
+                                    "আপনার নিবন্ধন গ্রহণ করা হয়েছে",
+                                    isBangla
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            customer.displayCustomerCode()?.let { userCode ->
+                                Text(
+                                    text = "${tr("User ID", "ইউজার আইডি", isBangla)}: $userCode",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = SecondaryCyan,
+                                    modifier = Modifier.testTag("pending_user_id_text")
+                                )
+                            }
+                        }
+                    }
+                    StatusBadge(status = customer.status, isBangla = isBangla)
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = if (customer.isDailyItemized()) {
+                        tr(
+                            "The Mess Owner / Admin will review your profile and approve your Daily Bill System membership before your dashboard is activated.",
+                            "মেস মালিক বা অ্যাডমিন আপনার তথ্য যাচাই করে দৈনিক বিল সিস্টেমে সদস্যপদ অনুমোদন করলে আপনার ড্যাশবোর্ড চালু হবে।",
+                            isBangla
+                        )
+                    } else {
+                        tr(
+                            "The Mess Owner / Admin will review your profile, approve your membership, and assign your monthly meal package before your billing dashboard is activated.",
+                            "মেস মালিক বা অ্যাডমিন আপনার তথ্য যাচাই করে সদস্যপদ অনুমোদন এবং মাসিক খাবার প্যাকেজ নির্ধারণ করলে আপনার বিলিং ড্যাশবোর্ড চালু হবে।",
+                            isBangla
+                        )
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+
+        item {
+            MessCard {
+                Text(
+                    text = tr("Your Contact Details", "আপনার যোগাযোগের তথ্য", isBangla),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = tr(
+                        "Ensure your full name and mobile number are accurate so the Mess Owner can recognize and approve you.",
+                        "মেস মালিক যাতে আপনাকে সহজে চিনতে ও অনুমোদন করতে পারেন, সেজন্য আপনার পূর্ণ নাম ও মোবাইল নম্বর সঠিক রাখুন।",
+                        isBangla
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = fullName,
+                    onValueChange = { fullName = it },
+                    label = { Text(tr("Full Name", "পূর্ণ নাম", isBangla)) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pending_full_name_input")
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { if (!isPhonePasswordAccount) phone = it },
+                    enabled = !isPhonePasswordAccount,
+                    label = {
+                        Text(
+                            if (isPhonePasswordAccount) {
+                                tr("Registered Mobile Number", "নিবন্ধিত মোবাইল নম্বর", isBangla)
+                            } else {
+                                tr("Phone Number (e.g. +88017...)", "মোবাইল নম্বর", isBangla)
+                            }
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pending_phone_input")
+                )
+                if (isPhonePasswordAccount && onChangePhoneNumber != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { showChangePhoneDialog = true },
+                        modifier = Modifier.fillMaxWidth().testTag("pending_change_phone_number_button")
+                    ) {
+                        Text(tr("Change Mobile Number", "মোবাইল নম্বর পরিবর্তন করুন", isBangla))
+                    }
+                }
+                if (!customer.email.isNullOrBlank() && !PhoneUtils.isInternalPhoneEmail(customer.email)) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Email: ${customer.email}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (contactValidationError != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = contactValidationError ?: "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Button(
+                    onClick = {
+                        val effectivePhone = (registeredLoginPhone ?: phone).trim()
+                        if (fullName.trim().isEmpty() || effectivePhone.length < 4) {
+                            contactValidationError = tr(
+                                "Please enter your full name and a valid phone number.",
+                                "অনুগ্রহ করে পূর্ণ নাম এবং সঠিক মোবাইল নম্বর দিন।",
+                                isBangla
+                            )
+                        } else {
+                            contactValidationError = null
+                            onUpdateContact(fullName.trim(), effectivePhone) {}
+                        }
+                    },
+                    enabled = !isSubmitting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .testTag("pending_save_contact_button")
+                ) {
+                    if (isSubmitting) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                    } else {
+                        Text(tr("Save Contact Details", "তথ্য সংরক্ষণ করুন", isBangla))
+                    }
+                }
+            }
+        }
+
+        item {
+            SecurityDepositSummaryCard(
+                customer = customer,
+                securityDeposit = data.securityDeposit,
+                refunds = data.refunds,
+                isBangla = isBangla
+            )
+        }
+
+        item {
+            MessCard(
+                modifier = Modifier.testTag("pending_payment_numbers_card")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AccountBalanceWallet,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = tr("Payment Numbers", "টাকা পাঠানোর নম্বর", isBangla),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = tr(
+                                "Official owner accounts for sending your deposit or meal payments (read-only).",
+                                "জামানত বা খাবারের বিল পাঠানোর জন্য অফিসিয়াল নম্বরসমূহ (শুধু দেখার জন্য)।",
+                                isBangla
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                PaymentNumbersReadOnlyList(
+                    paymentAccounts = data.paymentAccounts,
+                    isBangla = isBangla
+                )
+            }
+        }
+
+        item {
+            MessCard(
+                modifier = Modifier.testTag("pending_language_card")
+            ) {
+                Text(
+                    text = tr("Language / ভাষা", "ভাষা / Language", isBangla),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilterChip(
+                        selected = !isBangla,
+                        onClick = { onToggleLanguage(false) },
+                        label = { Text("English") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = InfoLight,
+                            selectedLabelColor = SecondaryCyan
+                        ),
+                        modifier = Modifier.testTag("pending_lang_en_chip")
+                    )
+                    FilterChip(
+                        selected = isBangla,
+                        onClick = { onToggleLanguage(true) },
+                        label = { Text("বাংলা") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = InfoLight,
+                            selectedLabelColor = SecondaryCyan
+                        ),
+                        modifier = Modifier.testTag("pending_lang_bn_chip")
+                    )
+                }
+            }
+        }
+
+        item {
+            AccountSignInCard(
+                customerPhone = customer.phone,
+                isBangla = isBangla
+            )
+        }
+
+        if (!customer.isDailyItemized() && data.packages.any { it.active }) {
+            item {
+                SectionHeader(title = tr("Available Meal Packages", "উপলব্ধ খাবারের প্যাকেজ", isBangla))
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    data.packages.filter { it.active }.forEach { pkg ->
+                        MessCard(containerColor = EmeraldBg.copy(alpha = 0.55f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isBangla) pkg.nameBn else pkg.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (!pkg.description.isNullOrBlank()) {
+                                        Text(
+                                            text = pkg.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = BillingCalculator.formatBdt(pkg.pricePoisha),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!customer.isDailyItemized() && data.menus.any { it.active }) {
+            item {
+                SectionHeader(title = tr("Today's Mess Menu", "আজকের মেস মেনু", isBangla))
+                Spacer(modifier = Modifier.height(8.dp))
+                MessCard {
+                    listOf("breakfast", "lunch", "dinner").forEachIndexed { idx, meal ->
+                        val itemsForMeal = data.menus.filter { it.active && it.mealType == meal }
+                        if (itemsForMeal.isNotEmpty()) {
+                            if (idx > 0) Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = MessLabels.mealType(meal, isBangla),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = itemsForMeal.joinToString(" • ") {
+                                    "${if (isBangla) it.itemNameBn else it.itemName} (${it.quantityLabel})"
+                                },
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            OutlinedButton(
+                onClick = onSignOut,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("pending_sign_out_button")
+            ) {
+                Text(tr("Sign Out", "সাইন আউট", isBangla))
+            }
+        }
+    }
+}
+
+@Composable
+fun CustomerInactiveScreen(
+    customer: CustomerProfile,
+    messPhone: String,
+    isBangla: Boolean,
+    messOwnerName: String = "",
+    onResubmitDeposit: (() -> Unit)? = null,
+    onSignOut: () -> Unit
+) {
+    val isRejected = customer.normalizedStatus() == "rejected"
+    val dynamicRejectionMessage = remember(customer, isBangla, messOwnerName, messPhone) {
+        if (isRejected) {
+            customer.displayRejectionMessage(
+                isBangla = isBangla,
+                fallbackAdminName = messOwnerName,
+                fallbackAdminPhone = messPhone
+            )
+        } else {
+            ""
+        }
+    }
+    Column(
+        modifier = Modifier
+            .widthIn(max = 520.dp)
+            .fillMaxSize()
+            .padding(20.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        MessCard(
+            containerColor = DangerLight.copy(alpha = 0.35f),
+            borderColor = SemanticDanger.copy(alpha = 0.4f)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.ReportProblem,
+                        contentDescription = null,
+                        tint = SemanticDanger,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = if (isRejected) {
+                            tr("Registration Declined", "নিবন্ধন প্রত্যাখ্যাত হয়েছে", isBangla)
+                        } else {
+                            tr("Membership Inactive", "সদস্যপদ নিষ্ক্রিয়", isBangla)
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                StatusBadge(status = customer.status, isBangla = isBangla)
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            if (isRejected && dynamicRejectionMessage.isNotBlank()) {
+                Text(
+                    text = dynamicRejectionMessage,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.testTag("rejected_dynamic_message")
+                )
+            } else {
+                Text(
+                    text = tr(
+                        "Your mess membership is currently marked as inactive. Contact the Mess Owner to reactivate your meal package.",
+                        "আপনার মেস সদস্যপদ বর্তমানে নিষ্ক্রিয় অবস্থায় রয়েছে। পুনরায় চালু করতে মেস মালিকের সাথে যোগাযোগ করুন।",
+                        isBangla
+                    ),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            if (isRejected && onResubmitDeposit == null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = tr(
+                        "Re-submission will open once an Admin moves your account back to Pending.",
+                        "অ্যাডমিন আপনার অ্যাকাউন্ট পুনরায় পেন্ডিং অবস্থায় নিলে আপনি আবার আবেদন জমা দিতে পারবেন।",
+                        isBangla
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("rejected_awaiting_admin_hint")
+                )
+            }
+            if (isRejected && !customer.securityDepositRejectionReason.isNullOrBlank() &&
+                !dynamicRejectionMessage.contains(customer.securityDepositRejectionReason.trim())
+            ) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "${tr("Note", "নোট", isBangla)}: ${customer.securityDepositRejectionReason}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SemanticDanger
+                )
+            }
+            if (messPhone.isNotBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "${tr("Mess Contact", "যোগাযোগ", isBangla)}: $messPhone",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (onResubmitDeposit != null && (customer.normalizedStatus() == "rejected" || customer.depositRequestStatus.equals("rejected", ignoreCase = true))) {
+            Spacer(modifier = Modifier.height(18.dp))
+            Button(
+                onClick = onResubmitDeposit,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("rejected_resubmit_deposit_button")
+            ) {
+                Text(tr("Re-Submit Security Deposit", "পুনরায় জামানত জমা দিন", isBangla))
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        } else {
+            Spacer(modifier = Modifier.height(18.dp))
+        }
+
+        OutlinedButton(
+            onClick = onSignOut,
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("inactive_sign_out_button")
+        ) {
+            Text(tr("Sign Out", "সাইন আউট", isBangla))
+        }
+    }
+}
+
+@Composable
+fun AccountSignInCard(
+    customerPhone: String,
+    isBangla: Boolean
+) {
+    val authUser = remember { Firebase.auth.currentUser }
+    val internalPhone = PhoneUtils.extractPhoneFromInternalEmail(authUser?.email)
+    val isPhonePasswordUser = internalPhone != null
+
+    var showChangePasswordDialog by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    MessCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Outlined.Lock,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = tr("Account Security", "অ্যাকাউন্ট নিরাপত্তা", isBangla),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                Icon(
+                    imageVector = if (isPhonePasswordUser) Icons.Outlined.Phone else Icons.Outlined.AccountCircle,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = if (isPhonePasswordUser) {
+                            tr("Mobile & Password Login", "মোবাইল ও পাসওয়ার্ড লগইন", isBangla)
+                        } else {
+                            tr("Google Account", "গুগল অ্যাকাউন্ট", isBangla)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (isPhonePasswordUser) {
+                            internalPhone
+                        } else {
+                            authUser?.email?.takeIf { it.isNotBlank() } ?: "-"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = SemanticSuccess, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(tr("Active", "সক্রিয়", isBangla), style = MaterialTheme.typography.labelMedium, color = SemanticSuccess)
+            }
+        }
+
+        if (isPhonePasswordUser) {
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = {
+                    statusMessage = null
+                    showChangePasswordDialog = true
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("change_password_button")
+            ) {
+                Text(tr("Change Password", "পাসওয়ার্ড পরিবর্তন করুন", isBangla))
+            }
+        }
+
+        if (statusMessage != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = statusMessage ?: "",
+                style = MaterialTheme.typography.bodySmall,
+                color = SemanticSuccess
+            )
+        }
+    }
+
+    if (showChangePasswordDialog) {
+        ChangePasswordDialog(
+            isBangla = isBangla,
+            onDismiss = { showChangePasswordDialog = false },
+            onPasswordChanged = {
+                showChangePasswordDialog = false
+                statusMessage = tr("Password updated successfully.", "পাসওয়ার্ড সফলভাবে পরিবর্তিত হয়েছে।", isBangla)
+            }
+        )
+    }
+}
+
+@Composable
+private fun ChangePasswordDialog(
+    isBangla: Boolean,
+    onDismiss: () -> Unit,
+    onPasswordChanged: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var currentPassword by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var showPasswords by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        title = { Text(tr("Change Password", "পাসওয়ার্ড পরিবর্তন", isBangla)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (errorMsg != null) {
+                    Text(
+                        text = errorMsg ?: "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                OutlinedTextField(
+                    value = currentPassword,
+                    onValueChange = { currentPassword = it },
+                    enabled = !isSaving,
+                    label = { Text(tr("Current Password", "বর্তমান পাসওয়ার্ড", isBangla)) },
+                    visualTransformation = if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { showPasswords = !showPasswords }) {
+                            Icon(
+                                imageVector = if (showPasswords) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = tr("Toggle password visibility", "পাসওয়ার্ড দেখুন/লুকান", isBangla)
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = newPassword,
+                    onValueChange = { newPassword = it },
+                    enabled = !isSaving,
+                    label = { Text(tr("New Password (min 6 chars)", "নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)", isBangla)) },
+                    visualTransformation = if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = confirmPassword,
+                    onValueChange = { confirmPassword = it },
+                    enabled = !isSaving,
+                    label = { Text(tr("Confirm New Password", "নতুন পাসওয়ার্ড নিশ্চিত করুন", isBangla)) },
+                    visualTransformation = if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    errorMsg = null
+                    isSaving = true
+                    scope.launch {
+                        val res = updateCustomerPassword(currentPassword, newPassword, confirmPassword, isBangla)
+                        isSaving = false
+                        res.onSuccess { onPasswordChanged() }
+                            .onFailure { err -> errorMsg = err.localizedMessage }
+                    }
+                },
+                enabled = !isSaving
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                } else {
+                    Text(tr("Update", "আপডেট", isBangla))
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isSaving) {
+                Text(tr("Cancel", "বাতিল", isBangla))
+            }
+        }
+    )
+}

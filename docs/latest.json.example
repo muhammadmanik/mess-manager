@@ -1,0 +1,16 @@
+{
+  "versionCode": 2,
+  "versionName": "1.1.0",
+  "minimumSupportedVersion": 1,
+  "forceUpdate": false,
+  "releaseTitle": "Performance & Billing Improvements",
+  "releaseNotes": [
+    "Faster monthly ledger synchronization",
+    "Improved bKash/Nagad payment reference display",
+    "General stability fixes"
+  ],
+  "apkUrl": "https://REPLACE-WITH-YOUR-R2-DOMAIN/releases/v1.1.0/mess-manager-v1.1.0-release.apk",
+  "sha256": "REPLACE_WITH_64_CHAR_LOWERCASE_SHA256_OF_SIGNED_RELEASE_APK",
+  "fileSize": 18432000,
+  "publishedAt": "2026-12-18T10:00:00Z"
+}

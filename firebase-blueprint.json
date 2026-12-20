@@ -1,0 +1,442 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated Mess Manager user role and preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin", "customer"] },
+        "language": { "type": "string", "enum": ["en", "bn"] },
+        "status": { "type": "string", "enum": ["pending", "active", "inactive", "rejected", "closed"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "fullName", "role", "language", "status", "createdAt", "updatedAt"]
+    },
+    "PhoneIndex": {
+      "title": "PhoneIndex",
+      "description": "Index mapping normalized phone digits to customer UID for registration uniqueness and collision prevention.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "phone": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "phone"]
+    },
+    "CustomerProfile": {
+      "title": "CustomerProfile",
+      "description": "Mess member profile, assigned package, lifetime security deposit tracking, and membership closure metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "profileImageUrl": { "type": "string" },
+        "profileImagePublicId": { "type": "string" },
+        "profileImageUpdatedAt": { "type": "string", "format": "date-time" },
+        "packageId": { "type": "string" },
+        "packageName": { "type": "string" },
+        "packagePricePoisha": { "type": "integer" },
+        "mealsPerDay": { "type": "integer" },
+        "joiningDate": { "type": "string" },
+        "mealStartingDate": { "type": "string" },
+        "leavingDate": { "type": "string" },
+        "initialAdvanceAmountPoisha": { "type": "integer" },
+        "initialAdvanceCompleted": { "type": "boolean" },
+        "securityDepositPoisha": { "type": "integer" },
+        "securityDepositDate": { "type": "string" },
+        "securityDepositStatus": { "type": "string", "enum": ["held", "partially_refunded", "refunded"] },
+        "securityDepositRefundedPoisha": { "type": "integer" },
+        "securityDepositRefundDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "active", "inactive", "rejected", "closed"] },
+        "creditBalancePoisha": { "type": "integer" },
+        "billingType": { "type": "string", "enum": ["", "monthly_package", "daily_itemized"] },
+        "billingTypeEffectiveDate": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "fullName", "phone", "packageId", "packageName", "packagePricePoisha", "joiningDate", "status", "creditBalancePoisha", "createdAt", "updatedAt"]
+    },
+    "SecurityDeposit": {
+      "title": "SecurityDeposit",
+      "description": "Lifetime refundable security deposit held for a customer; never applied to monthly bills or revenue.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "originalAmountPoisha": { "type": "integer" },
+        "refundedAmountPoisha": { "type": "integer" },
+        "remainingAmountPoisha": { "type": "integer" },
+        "depositDate": { "type": "string" },
+        "mealStartingDate": { "type": "string" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "bkash", "nagad", "bank_transfer", "other"] },
+        "transactionRef": { "type": "string" },
+        "status": { "type": "string", "enum": ["held", "partially_refunded", "refunded"] },
+        "refundDate": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "customerId", "customerName", "originalAmountPoisha", "refundedAmountPoisha", "remainingAmountPoisha", "depositDate", "paymentMethod", "status", "createdAt", "updatedAt"]
+    },
+    "RefundRecord": {
+      "title": "RefundRecord",
+      "description": "Immutable refund ledger entry for security deposit or closing credit refunds.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "refundType": { "type": "string", "enum": ["security_deposit", "credit_refund"] },
+        "amountPoisha": { "type": "integer" },
+        "refundMethod": { "type": "string", "enum": ["cash", "bkash", "nagad", "bank_transfer", "other"] },
+        "transactionRef": { "type": "string" },
+        "refundDate": { "type": "string" },
+        "notes": { "type": "string" },
+        "processedBy": { "type": "string" },
+        "depositId": { "type": "string" },
+        "billingMonth": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "customerId", "customerName", "refundType", "amountPoisha", "refundMethod", "refundDate", "processedBy", "createdAt"]
+    },
+    "MealPackage": {
+      "title": "MealPackage",
+      "description": "Monthly mess meal package.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "nameBn": { "type": "string" },
+        "pricePoisha": { "type": "integer" },
+        "mealsPerDay": { "type": "integer" },
+        "includedMeals": { "type": "array" },
+        "description": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "nameBn", "pricePoisha", "mealsPerDay", "includedMeals", "active", "createdAt", "updatedAt"]
+    },
+    "DailyMenuItem": {
+      "title": "DailyMenuItem",
+      "description": "Included daily meal menu item.",
+      "type": "object",
+      "properties": {
+        "mealType": { "type": "string", "enum": ["breakfast", "lunch", "dinner"] },
+        "itemName": { "type": "string" },
+        "itemNameBn": { "type": "string" },
+        "quantityLabel": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mealType", "itemName", "itemNameBn", "quantityLabel", "active", "createdAt", "updatedAt"]
+    },
+    "ExtraFoodItem": {
+      "title": "ExtraFoodItem",
+      "description": "Extra food catalog item with price in poisha.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "nameBn": { "type": "string" },
+        "category": { "type": "string", "enum": ["breakfast", "lunch", "dinner", "all"] },
+        "pricePoisha": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "nameBn", "category", "pricePoisha", "active", "createdAt", "updatedAt"]
+    },
+    "ExtraFoodEntry": {
+      "title": "ExtraFoodEntry",
+      "description": "Customer extra food consumption transaction with preserved unit price and approval status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "billingMonth": { "type": "string" },
+        "entryDate": { "type": "string" },
+        "mealType": { "type": "string", "enum": ["breakfast", "lunch", "dinner"] },
+        "foodItemId": { "type": "string" },
+        "foodName": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "unitPricePoisha": { "type": "integer" },
+        "totalPricePoisha": { "type": "integer" },
+        "status": { "type": "string", "enum": ["pending", "approved", "recorded", "corrected", "rejected", "deleted"] },
+        "note": { "type": "string" },
+        "submissionGroupId": { "type": "string" },
+        "source": { "type": "string", "enum": ["catalog", "custom", "admin_manual"] },
+        "creatorRole": { "type": "string", "enum": ["customer", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "customerId", "customerName", "billingMonth", "entryDate", "mealType", "foodName", "quantity", "unitPricePoisha", "totalPricePoisha", "status", "createdAt", "updatedAt"]
+    },
+    "AbsenceRequest": {
+      "title": "AbsenceRequest",
+      "description": "Meal absence request and approved deduction.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "billingMonth": { "type": "string" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "daysCount": { "type": "integer" },
+        "absenceType": { "type": "string", "enum": ["full_day", "meal_wise"] },
+        "mealsSkippedCount": { "type": "integer" },
+        "reason": { "type": "string" },
+        "deductionPoisha": { "type": "integer" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "customerId", "customerName", "billingMonth", "startDate", "endDate", "daysCount", "absenceType", "mealsSkippedCount", "deductionPoisha", "status", "createdAt", "updatedAt"]
+    },
+    "BillingCycle": {
+      "title": "BillingCycle",
+      "description": "Customer monthly billing snapshot in poisha with absence cap and partial-month closure proration metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "billingMonth": { "type": "string" },
+        "packageId": { "type": "string" },
+        "packageName": { "type": "string" },
+        "packagePricePoisha": { "type": "integer" },
+        "absenceDeductionPoisha": { "type": "integer" },
+        "extraFoodTotalPoisha": { "type": "integer" },
+        "otherChargesPoisha": { "type": "integer" },
+        "creditsAppliedPoisha": { "type": "integer" },
+        "finalBillPoisha": { "type": "integer" },
+        "totalPaidPoisha": { "type": "integer" },
+        "remainingDuePoisha": { "type": "integer" },
+        "advanceCreditPoisha": { "type": "integer" },
+        "status": { "type": "string", "enum": ["open", "finalized", "paid", "partial", "unpaid"] },
+        "locked": { "type": "boolean" },
+        "serviceDays": { "type": "integer" },
+        "daysInMonth": { "type": "integer" },
+        "totalApprovedAbsenceDays": { "type": "integer" },
+        "eligibleAbsenceDays": { "type": "integer" },
+        "nonDeductibleAbsenceDays": { "type": "integer" },
+        "closureBill": { "type": "boolean" },
+        "billingType": { "type": "string", "enum": ["monthly_package", "daily_itemized"] },
+        "dailyBillsTotalPoisha": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "customerId", "customerName", "billingMonth", "packageId", "packageName", "packagePricePoisha", "absenceDeductionPoisha", "extraFoodTotalPoisha", "otherChargesPoisha", "creditsAppliedPoisha", "finalBillPoisha", "totalPaidPoisha", "remainingDuePoisha", "advanceCreditPoisha", "status", "locked", "createdAt", "updatedAt"]
+    },
+    "DailyBill": {
+      "title": "DailyBill",
+      "description": "Itemized daily food consumption bill for Daily Itemized Billing customers with preserved item price snapshots.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "billingMonth": { "type": "string" },
+        "billDate": { "type": "string" },
+        "items": { "type": "array" },
+        "itemCount": { "type": "integer" },
+        "grandTotalPoisha": { "type": "integer" },
+        "note": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "deleted"] },
+        "createdByUid": { "type": "string" },
+        "creatorRole": { "type": "string", "enum": ["customer", "admin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "customerId", "customerName", "billingMonth", "billDate", "items", "itemCount", "grandTotalPoisha", "status", "createdByUid", "creatorRole", "createdAt", "updatedAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Advance, partial, or full payment or customer confirmation request.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "customerName": { "type": "string" },
+        "billingMonth": { "type": "string" },
+        "amountPoisha": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "bkash", "nagad", "bank_transfer", "other"] },
+        "paymentType": { "type": "string", "enum": ["advance", "partial", "full", "security_deposit"] },
+        "transactionRef": { "type": "string" },
+        "paymentDate": { "type": "string" },
+        "notes": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "verified", "rejected"] },
+        "verifiedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "customerId", "customerName", "billingMonth", "amountPoisha", "paymentMethod", "paymentType", "paymentDate", "status", "createdAt", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "In-app notification for customer or admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "targetRole": { "type": "string", "enum": ["customer", "admin"] },
+        "title": { "type": "string" },
+        "titleBn": { "type": "string" },
+        "message": { "type": "string" },
+        "messageBn": { "type": "string" },
+        "category": { "type": "string", "enum": ["bill", "extra_food", "absence", "payment", "customer", "deposit", "closure"] },
+        "relatedCustomerId": { "type": "string" },
+        "relatedCustomerName": { "type": "string" },
+        "relatedCustomerPhone": { "type": "string" },
+        "registrationTimeLabel": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "targetRole", "title", "titleBn", "message", "messageBn", "category", "read", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable admin audit log entry.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "action": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "customerId": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "action", "entityType", "entityId", "summary", "createdAt"]
+    },
+    "MessSettings": {
+      "title": "MessSettings",
+      "description": "Global mess configuration and absence calculation mode.",
+      "type": "object",
+      "properties": {
+        "messName": { "type": "string" },
+        "address": { "type": "string" },
+        "phone": { "type": "string" },
+        "absenceMode": { "type": "string", "enum": ["full_day", "meal_wise"] },
+        "defaultDaysInMonth": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messName", "address", "phone", "absenceMode", "defaultDaysInMonth", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized mess administrator grant.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "label": { "type": "string" },
+        "email": { "type": "string" },
+        "addedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "label", "addedBy", "createdAt"]
+    },
+    "RecentCustomItem": {
+      "title": "RecentCustomItem",
+      "description": "Per-customer recently added custom food item snapshot isolated to customers/{customerId}/recentCustomItems.",
+      "type": "object",
+      "properties": {
+        "customerUid": { "type": "string" },
+        "name": { "type": "string" },
+        "nameBn": { "type": "string" },
+        "unitPricePoisha": { "type": "integer" },
+        "lastQuantity": { "type": "integer" },
+        "mealType": { "type": "string", "enum": ["breakfast", "lunch", "dinner"] },
+        "useCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastUsedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerUid", "name", "nameBn", "unitPricePoisha", "lastQuantity", "useCount", "createdAt", "lastUsedAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": "AdminRecord",
+      "description": "Authorized admin access records managed by the root owner."
+    },
+    "/users/{userId}": {
+      "schema": "UserAccount",
+      "description": "Authenticated user role and preferences."
+    },
+    "/customers/{customerId}": {
+      "schema": "CustomerProfile",
+      "description": "Mess member profile, package assignment, security deposit status, and closure state."
+    },
+    "/customers/{customerId}/recentCustomItems/{itemId}": {
+      "schema": "RecentCustomItem",
+      "description": "Customer-isolated recently added custom food items used in Add Extra Bill and Add Daily Bill popups."
+    },
+    "/phone_index/{phoneDigits}": {
+      "schema": "PhoneIndex",
+      "description": "Lookup index for enforcing unique customer phone numbers."
+    },
+    "/security_deposits/{depositId}": {
+      "schema": "SecurityDeposit",
+      "description": "Lifetime refundable security deposit ledger."
+    },
+    "/refunds/{refundId}": {
+      "schema": "RefundRecord",
+      "description": "Immutable refund records."
+    },
+    "/packages/{packageId}": {
+      "schema": "MealPackage",
+      "description": "Monthly meal package catalog."
+    },
+    "/menus/{menuId}": {
+      "schema": "DailyMenuItem",
+      "description": "Default daily food menu items."
+    },
+    "/extra_food_items/{itemId}": {
+      "schema": "ExtraFoodItem",
+      "description": "Extra food item catalog."
+    },
+    "/extra_food_entries/{entryId}": {
+      "schema": "ExtraFoodEntry",
+      "description": "Extra food consumption logs."
+    },
+    "/daily_bills/{billId}": {
+      "schema": "DailyBill",
+      "description": "Daily itemized food bills for Daily Bill System customers."
+    },
+    "/absence_requests/{requestId}": {
+      "schema": "AbsenceRequest",
+      "description": "Customer meal absence requests."
+    },
+    "/billing_cycles/{billId}": {
+      "schema": "BillingCycle",
+      "description": "Monthly customer billing statements."
+    },
+    "/payments/{paymentId}": {
+      "schema": "PaymentRecord",
+      "description": "Customer payments and confirmation requests."
+    },
+    "/notifications/{notificationId}": {
+      "schema": "AppNotification",
+      "description": "In-app notifications."
+    },
+    "/audit_logs/{logId}": {
+      "schema": "AuditLog",
+      "description": "Immutable financial & admin audit logs."
+    },
+    "/settings/{settingId}": {
+      "schema": "MessSettings",
+      "description": "Mess configuration."
+    }
+  }
+}

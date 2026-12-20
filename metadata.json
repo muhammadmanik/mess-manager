@@ -1,0 +1,6 @@
+{
+  "name": "Mess Manager",
+  "description": "Smart Mess and Local Food Hotel Management System with BDT billing, package management, extra food tracking, absence adjustments, and payment verification.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

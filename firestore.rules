@@ -1,0 +1,1129 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource != null ? resource.data : {};
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isRootOwner() {
+      return isSignedIn() &&
+        request.auth.token.get('email_verified', false) == true &&
+        request.auth.token.get('email', '') == 'mdmanikofficial0@gmail.com';
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        isRootOwner()
+      );
+    }
+
+    function isActiveCustomer() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/customers/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/customers/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function isDailyItemizedCustomer(uid) {
+      return exists(/databases/$(database)/documents/customers/$(uid)) &&
+        ('billingType' in get(/databases/$(database)/documents/customers/$(uid)).data) &&
+        get(/databases/$(database)/documents/customers/$(uid)).data.billingType == 'daily_itemized';
+    }
+
+    function isValidAdminRecord(data, uid) {
+      return data.uid is string && data.uid == uid && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.label is string && data.label.size() >= 1 && data.label.size() <= 100 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 150)) &&
+             data.addedBy is string && data.addedBy == request.auth.uid &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidUser(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 150)) &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+             data.role in ['admin', 'customer'] &&
+             data.language in ['en', 'bn'] &&
+             data.status in ['pending', 'active', 'inactive', 'rejected', 'closed'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCustomerDepositFields(data) {
+      let mStart = data.get('mealStartingDate', '');
+      let leaving = data.get('leavingDate', '');
+      let initAdv = data.get('initialAdvanceAmountPoisha', 0);
+      let secDep = data.get('securityDepositPoisha', 0);
+      let secDate = data.get('securityDepositDate', '');
+      let secRef = data.get('securityDepositRefundedPoisha', 0);
+      let secRefDate = data.get('securityDepositRefundDate', '');
+      let revBy = data.get('securityDepositReviewedBy', '');
+      let rejReason = data.get('securityDepositRejectionReason', '');
+      return mStart is string && mStart.size() in [0, 10] &&
+             leaving is string && leaving.size() in [0, 10] &&
+             initAdv is int && initAdv >= 0 && initAdv <= 100000000 &&
+             data.get('initialAdvanceCompleted', false) is bool &&
+             secDep is int && secDep >= 0 && secDep <= 100000000 &&
+             secDate is string && secDate.size() in [0, 10] &&
+             data.get('securityDepositStatus', 'held') in ['held', 'partially_refunded', 'refunded'] &&
+             secRef is int && secRef >= 0 && secRef <= 100000000 &&
+             secRefDate is string && secRefDate.size() in [0, 10] &&
+             (!('depositRequestStatus' in data) || data.depositRequestStatus in ['pending', 'approved', 'rejected']) &&
+             revBy is string && revBy.size() <= 128 &&
+             (!('securityDepositReviewedAt' in data) || (data.securityDepositReviewedAt is timestamp && data.securityDepositReviewedAt <= request.time)) &&
+             rejReason is string && rejReason.size() <= 300;
+    }
+
+    function isValidCustomer(data) {
+      let email = data.get('email', '');
+      let pUrl = data.get('profileImageUrl', '');
+      let pId = data.get('profileImagePublicId', '');
+      let bType = data.get('billingType', '');
+      let bDate = data.get('billingTypeEffectiveDate', '');
+      let pEffDate = data.get('packageEffectiveDate', null);
+      return data.userId is string && data.userId.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+             data.phone is string && data.phone.size() <= 30 &&
+             email is string && email.size() <= 150 &&
+             (!('customerCode' in data) || data.customerCode == null || (data.customerCode is string && data.customerCode.matches('^[1-9][0-9]{3}$'))) &&
+             pUrl is string && pUrl.size() <= 1024 && (pUrl == '' || pUrl.matches('^https://.*')) &&
+             pId is string && pId.size() <= 256 &&
+             (!('profileImageUpdatedAt' in data) || (data.profileImageUpdatedAt is timestamp && data.profileImageUpdatedAt <= request.time)) &&
+             data.packageId is string && data.packageId.size() <= 128 &&
+             data.packageName is string && data.packageName.size() <= 80 &&
+             data.packagePricePoisha is int && data.packagePricePoisha >= 0 && data.packagePricePoisha <= 100000000 &&
+             (!('absenceDeductionPerDayPoisha' in data) || data.absenceDeductionPerDayPoisha == null || (data.absenceDeductionPerDayPoisha is int && data.absenceDeductionPerDayPoisha >= 0 && data.absenceDeductionPerDayPoisha <= 100000000)) &&
+             (!('mealsPerDay' in data) || (data.mealsPerDay is int && data.mealsPerDay >= 1 && data.mealsPerDay <= 5)) &&
+             (pEffDate == null || (pEffDate is string && pEffDate.size() in [0, 10])) &&
+             data.joiningDate is string && data.joiningDate.size() == 10 &&
+             data.status in ['pending', 'active', 'inactive', 'rejected', 'closed'] &&
+             bType in ['', 'monthly_package', 'daily_itemized'] &&
+             (bDate == null || (bDate is string && bDate.size() in [0, 10])) &&
+             (data.status != 'active' || (bType == 'daily_itemized' && data.packageId == '' && data.packageName == '' && data.packagePricePoisha == 0) || (bType in ['', 'monthly_package'] && data.packageId == '' && data.packageName == '' && data.packagePricePoisha == 0) || (data.packageId.size() >= 1 && data.packageName.size() >= 1)) &&
+             data.creditBalancePoisha is int && data.creditBalancePoisha >= 0 && data.creditBalancePoisha <= 100000000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time &&
+             isValidCustomerDepositFields(data);
+    }
+
+    function isValidSecurityDeposit(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             data.originalAmountPoisha is int && data.originalAmountPoisha >= 0 && data.originalAmountPoisha <= 100000000 &&
+             data.refundedAmountPoisha is int && data.refundedAmountPoisha >= 0 && data.refundedAmountPoisha <= data.originalAmountPoisha &&
+             data.remainingAmountPoisha is int && data.remainingAmountPoisha == data.originalAmountPoisha - data.refundedAmountPoisha &&
+             data.depositDate is string && (data.depositDate.size() == 0 || data.depositDate.size() == 10) &&
+             (!('mealStartingDate' in data) || (data.mealStartingDate is string && (data.mealStartingDate.size() == 0 || data.mealStartingDate.size() == 10))) &&
+             data.paymentMethod in ['cash', 'bkash', 'nagad', 'rocket', 'bank_transfer', 'other'] &&
+             (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 120)) &&
+             (!('senderNumber' in data) || data.senderNumber == null || (data.senderNumber is string && data.senderNumber.size() <= 60)) &&
+             (!('senderAccount' in data) || data.senderAccount == null || (data.senderAccount is string && data.senderAccount.size() <= 100)) &&
+             data.status in ['held', 'partially_refunded', 'refunded'] &&
+             (!('refundDate' in data) || (data.refundDate is string && (data.refundDate.size() == 0 || data.refundDate.size() == 10))) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+             (!('approvalStatus' in data) || data.approvalStatus in ['pending', 'approved', 'rejected']) &&
+             (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
+             (!('reviewedAt' in data) || (data.reviewedAt is timestamp && data.reviewedAt <= request.time)) &&
+             (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300)) &&
+             (!('submissionCount' in data) || (data.submissionCount is int && data.submissionCount >= 1 && data.submissionCount <= 1000)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRefundRecord(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             data.refundType in ['security_deposit', 'credit_refund'] &&
+             data.amountPoisha is int && data.amountPoisha >= 100 && data.amountPoisha <= 100000000 &&
+             data.refundMethod in ['cash', 'bkash', 'nagad', 'rocket', 'bank_transfer', 'other'] &&
+             (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 120)) &&
+             data.refundDate is string && data.refundDate.size() == 10 &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+             data.processedBy is string && data.processedBy == request.auth.uid && data.processedBy.size() <= 128 &&
+             (!('depositId' in data) || (data.depositId is string && data.depositId.size() <= 128)) &&
+             (!('billingMonth' in data) || (data.billingMonth is string && data.billingMonth.size() == 7)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidPackage(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.nameBn is string && data.nameBn.size() >= 1 && data.nameBn.size() <= 80 &&
+             data.pricePoisha is int && data.pricePoisha >= 0 && data.pricePoisha <= 100000000 &&
+             (!('absenceDeductionPerDayPoisha' in data) || data.absenceDeductionPerDayPoisha == null || (data.absenceDeductionPerDayPoisha is int && data.absenceDeductionPerDayPoisha >= 0 && data.absenceDeductionPerDayPoisha <= 100000000)) &&
+             data.mealsPerDay is int && data.mealsPerDay >= 1 && data.mealsPerDay <= 5 &&
+             data.includedMeals is list && data.includedMeals.size() >= 1 && data.includedMeals.size() <= 3 &&
+             (data.includedMeals.size() == 0 || data.includedMeals[0] is string) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMenu(data) {
+      return data.mealType in ['breakfast', 'lunch', 'dinner'] &&
+             data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 100 &&
+             data.itemNameBn is string && data.itemNameBn.size() >= 1 && data.itemNameBn.size() <= 100 &&
+             data.quantityLabel is string && data.quantityLabel.size() >= 1 && data.quantityLabel.size() <= 60 &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidExtraFoodItem(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.nameBn is string && data.nameBn.size() >= 1 && data.nameBn.size() <= 80 &&
+             data.category in ['breakfast', 'lunch', 'dinner', 'all'] &&
+             data.pricePoisha is int && data.pricePoisha >= 100 && data.pricePoisha <= 10000000 &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidExtraFoodEntry(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             data.billingMonth is string && data.billingMonth.size() == 7 &&
+             data.entryDate is string && data.entryDate.size() == 10 &&
+             data.mealType in ['breakfast', 'lunch', 'dinner'] &&
+             (!('foodItemId' in data) || (data.foodItemId is string && data.foodItemId.size() <= 128)) &&
+             data.foodName is string && data.foodName.size() >= 1 && data.foodName.size() <= 80 &&
+             data.quantity is int && data.quantity >= 1 && data.quantity <= 50 &&
+             data.unitPricePoisha is int && data.unitPricePoisha >= 0 && data.unitPricePoisha <= 10000000 &&
+             data.totalPricePoisha is int && data.totalPricePoisha == data.unitPricePoisha * data.quantity &&
+             data.status in ['pending', 'approved', 'recorded', 'corrected', 'rejected', 'deleted'] &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 250)) &&
+             (!('submissionGroupId' in data) || (data.submissionGroupId is string && data.submissionGroupId.size() <= 128)) &&
+             (!('source' in data) || (data.source is string && data.source in ['catalog', 'custom', 'admin_manual'])) &&
+             (!('creatorRole' in data) || (data.creatorRole is string && data.creatorRole in ['customer', 'admin'])) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAbsenceRequest(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             data.billingMonth is string && data.billingMonth.size() == 7 &&
+             data.startDate is string && data.startDate.size() == 10 &&
+             data.endDate is string && data.endDate.size() == 10 &&
+             data.daysCount is int && data.daysCount >= 1 && data.daysCount <= 31 &&
+             data.absenceType in ['full_day', 'meal_wise'] &&
+             data.mealsSkippedCount is int && data.mealsSkippedCount >= 1 && data.mealsSkippedCount <= 93 &&
+             (!('reason' in data) || (data.reason is string && data.reason.size() <= 300)) &&
+             data.deductionPoisha is int && data.deductionPoisha >= 0 && data.deductionPoisha <= 100000000 &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDailyBill(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             data.billingMonth is string && data.billingMonth.size() == 7 &&
+             data.billDate is string && data.billDate.size() == 10 &&
+             data.billingMonth == data.billDate[0:7] &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 30 &&
+             data.items[0] is map &&
+             data.items[0].foodName is string && data.items[0].foodName.size() >= 1 && data.items[0].foodName.size() <= 80 &&
+             data.items[0].quantity is int && data.items[0].quantity >= 1 && data.items[0].quantity <= 50 &&
+             data.items[0].unitPricePoisha is int && data.items[0].unitPricePoisha >= 100 && data.items[0].unitPricePoisha <= 10000000 &&
+             data.items[0].subtotalPoisha is int && data.items[0].subtotalPoisha == data.items[0].quantity * data.items[0].unitPricePoisha &&
+             data.itemCount is int && data.itemCount == data.items.size() &&
+             data.grandTotalPoisha is int && data.grandTotalPoisha >= 100 && data.grandTotalPoisha <= 100000000 &&
+             (!('note' in data) || data.note == null || (data.note is string && data.note.size() <= 250)) &&
+             data.status in ['active', 'deleted'] &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             data.creatorRole in ['customer', 'admin'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBillingCycle(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             data.billingMonth is string && data.billingMonth.size() == 7 &&
+             data.packageId is string && data.packageId.size() <= 128 &&
+             data.packageName is string && data.packageName.size() <= 80 &&
+             ((('billingType' in data) && data.billingType == 'daily_itemized') || (data.packageId.size() >= 1 && data.packageName.size() >= 1)) &&
+             (!('billingType' in data) || data.billingType in ['monthly_package', 'daily_itemized']) &&
+             (!('dailyBillsTotalPoisha' in data) || (data.dailyBillsTotalPoisha is int && data.dailyBillsTotalPoisha >= 0 && data.dailyBillsTotalPoisha <= 100000000)) &&
+             data.packagePricePoisha is int && data.packagePricePoisha >= 0 && data.packagePricePoisha <= 100000000 &&
+             (!('absenceDeductionPerDayPoisha' in data) || data.absenceDeductionPerDayPoisha == null || (data.absenceDeductionPerDayPoisha is int && data.absenceDeductionPerDayPoisha >= 0 && data.absenceDeductionPerDayPoisha <= 100000000)) &&
+             data.absenceDeductionPoisha is int && data.absenceDeductionPoisha >= 0 && data.absenceDeductionPoisha <= 100000000 &&
+             data.extraFoodTotalPoisha is int && data.extraFoodTotalPoisha >= 0 && data.extraFoodTotalPoisha <= 100000000 &&
+             data.otherChargesPoisha is int && data.otherChargesPoisha >= 0 && data.otherChargesPoisha <= 100000000 &&
+             data.creditsAppliedPoisha is int && data.creditsAppliedPoisha >= 0 && data.creditsAppliedPoisha <= 100000000 &&
+             data.finalBillPoisha is int && data.finalBillPoisha >= 0 && data.finalBillPoisha <= 200000000 &&
+             data.totalPaidPoisha is int && data.totalPaidPoisha >= 0 && data.totalPaidPoisha <= 200000000 &&
+             data.remainingDuePoisha is int && data.remainingDuePoisha >= 0 && data.remainingDuePoisha <= 200000000 &&
+             data.advanceCreditPoisha is int && data.advanceCreditPoisha >= 0 && data.advanceCreditPoisha <= 200000000 &&
+             data.status in ['open', 'finalized', 'paid', 'partial', 'unpaid'] &&
+             data.locked is bool &&
+             (!('serviceDays' in data) || (data.serviceDays is int && data.serviceDays >= 0 && data.serviceDays <= 31)) &&
+             (!('daysInMonth' in data) || (data.daysInMonth is int && data.daysInMonth >= 28 && data.daysInMonth <= 31)) &&
+             (!('totalApprovedAbsenceDays' in data) || (data.totalApprovedAbsenceDays is int && data.totalApprovedAbsenceDays >= 0 && data.totalApprovedAbsenceDays <= 31)) &&
+             (!('eligibleAbsenceDays' in data) || (data.eligibleAbsenceDays is int && data.eligibleAbsenceDays >= 0 && data.eligibleAbsenceDays <= 5)) &&
+             (!('nonDeductibleAbsenceDays' in data) || (data.nonDeductibleAbsenceDays is int && data.nonDeductibleAbsenceDays >= 0 && data.nonDeductibleAbsenceDays <= 31)) &&
+             (!('closureBill' in data) || data.closureBill is bool) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPayment(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             data.billingMonth is string && data.billingMonth.size() == 7 &&
+             data.amountPoisha is int && data.amountPoisha >= 100 && data.amountPoisha <= 100000000 &&
+             data.paymentMethod in ['cash', 'bkash', 'nagad', 'rocket', 'bank_transfer', 'other'] &&
+             data.paymentType in ['advance', 'partial', 'full', 'security_deposit'] &&
+             (!('transactionRef' in data) || (data.transactionRef is string && data.transactionRef.size() <= 120)) &&
+             (!('senderNumber' in data) || data.senderNumber == null || (data.senderNumber is string && data.senderNumber.size() <= 60)) &&
+             (!('senderAccount' in data) || data.senderAccount == null || (data.senderAccount is string && data.senderAccount.size() <= 100)) &&
+             data.paymentDate is string && data.paymentDate.size() == 10 &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+             data.status in ['pending', 'verified', 'rejected'] &&
+             (!('verifiedBy' in data) || (data.verifiedBy is string && data.verifiedBy.size() <= 128)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidNotification(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.targetRole in ['customer', 'admin'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.titleBn is string && data.titleBn.size() >= 1 && data.titleBn.size() <= 120 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 400 &&
+             data.messageBn is string && data.messageBn.size() >= 1 && data.messageBn.size() <= 400 &&
+             data.category in ['bill', 'extra_food', 'absence', 'payment', 'customer', 'deposit', 'closure'] &&
+             (!('relatedCustomerId' in data) || (data.relatedCustomerId is string && data.relatedCustomerId.size() <= 128)) &&
+             (!('relatedCustomerName' in data) || (data.relatedCustomerName is string && data.relatedCustomerName.size() <= 100)) &&
+             (!('relatedCustomerPhone' in data) || (data.relatedCustomerPhone is string && data.relatedCustomerPhone.size() <= 30)) &&
+             (!('registrationTimeLabel' in data) || (data.registrationTimeLabel is string && data.registrationTimeLabel.size() <= 60)) &&
+             data.read is bool &&
+             (!('dismissedBy' in data) || (data.dismissedBy is list && data.dismissedBy.size() <= 100)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidAuditLog(data) {
+      return data.actorUid is string && data.actorUid == request.auth.uid && data.actorUid.size() <= 128 &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+             data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+             data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 60 &&
+             data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
+             (!('customerId' in data) || (data.customerId is string && data.customerId.size() <= 128)) &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidSettings(data) {
+      return data.messName is string && data.messName.size() >= 1 && data.messName.size() <= 100 &&
+             data.address is string && data.address.size() <= 200 &&
+             data.phone is string && data.phone.size() <= 30 &&
+             data.absenceMode in ['full_day', 'meal_wise'] &&
+             data.defaultDaysInMonth is int && data.defaultDaysInMonth >= 28 && data.defaultDaysInMonth <= 31 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPaymentAccounts(data) {
+      return (!('bkashNumber' in data) || (data.bkashNumber is string && data.bkashNumber.size() <= 40)) &&
+             (!('nagadNumber' in data) || (data.nagadNumber is string && data.nagadNumber.size() <= 40)) &&
+             (!('rocketNumber' in data) || (data.rocketNumber is string && data.rocketNumber.size() <= 40)) &&
+             (!('bankAccountNumber' in data) || (data.bankAccountNumber is string && data.bankAccountNumber.size() <= 80)) &&
+             (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 100)) &&
+             (!('bankBranch' in data) || (data.bankBranch is string && data.bankBranch.size() <= 100)) &&
+             (!('accountHolderName' in data) || (data.accountHolderName is string && data.accountHolderName.size() <= 100)) &&
+             data.updatedBy is string && data.updatedBy == request.auth.uid && data.updatedBy.size() <= 128 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /admins/{uid} {
+      allow get: if isSignedIn() && (request.auth.uid == uid || isRootOwner());
+      allow list: if isRootOwner();
+      allow create: if isRootOwner() &&
+                       isValidId(uid) &&
+                       uid != request.auth.uid &&
+                       isValidAdminRecord(incoming(), uid) &&
+                       incoming().keys().hasAll(['uid', 'label', 'addedBy', 'createdAt']) &&
+                       incoming().keys().hasOnly(['uid', 'label', 'email', 'addedBy', 'createdAt']) &&
+                       exists(/databases/$(database)/documents/customers/$(uid)) &&
+                       get(/databases/$(database)/documents/customers/$(uid)).data.userId == uid &&
+                       get(/databases/$(database)/documents/customers/$(uid)).data.status == 'active';
+      allow update: if false;
+      allow delete: if isRootOwner() && uid != request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUser(incoming(), userId) &&
+                       incoming().keys().hasAll(['userId', 'fullName', 'role', 'language', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'fullName', 'email', 'phone', 'role', 'language', 'status', 'createdAt', 'updatedAt']) &&
+                       (isRootOwner() || (isAdmin() && incoming().role == 'customer') || (isOwner(userId) && incoming().role == 'customer' && incoming().status == 'pending'));
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUser(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       ((isAdmin() && (isRootOwner() || incoming().role == existing().role)) || (
+                         isOwner(userId) &&
+                         existing().status != 'closed' &&
+                         incoming().role == existing().role &&
+                         incoming().status == existing().status &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'email', 'language', 'updatedAt']) &&
+                         (!('email' in incoming()) || (('email' in existing() && incoming().email == existing().email) || (request.auth.token.get('email_verified', false) == true && incoming().email == request.auth.token.get('email', ''))))
+                       ) || (
+                         isOwner(userId) &&
+                         existing().status == 'rejected' &&
+                         incoming().role == existing().role &&
+                         incoming().status == 'pending' &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                         getAfter(/databases/$(database)/documents/customers/$(userId)).data.status == 'pending' &&
+                         getAfter(/databases/$(database)/documents/customers/$(userId)).data.depositRequestStatus == 'pending'
+                       ));
+      allow delete: if isAdmin();
+    }
+
+    function packageDataMatches(req, pkg) {
+      return pkg.active == true &&
+             pkg.name == req.packageName &&
+             pkg.pricePoisha == req.packagePricePoisha &&
+             pkg.mealsPerDay == req.mealsPerDay;
+    }
+
+    function isValidInitialPackageSelection(req, res, diffKeys) {
+      return (
+        !('packageId' in diffKeys) &&
+        req.packageId == res.packageId &&
+        req.packageName == res.packageName &&
+        req.packagePricePoisha == res.packagePricePoisha &&
+        req.get('mealsPerDay', null) == res.get('mealsPerDay', null)
+      ) || (
+        isValidId(req.packageId) &&
+        req.packageName.size() >= 1 &&
+        'mealsPerDay' in req &&
+        exists(/databases/$(database)/documents/packages/$(req.packageId)) &&
+        packageDataMatches(req, get(/databases/$(database)/documents/packages/$(req.packageId)).data)
+      );
+    }
+
+    function isValidCustomerBillingTypeOnboarding(req, res) {
+      return res.status in ['pending', 'active'] &&
+             res.get('billingType', '') in ['', null] &&
+             req.get('billingType', '') in ['monthly_package', 'daily_itemized'];
+    }
+
+    function isDailyInitialSetupPackageRule(req, res) {
+      return req.get('billingType', '') == 'daily_itemized' &&
+             res.get('billingType', '') in ['', null, 'daily_itemized'] &&
+             req.packageId == '' &&
+             req.packageName == '' &&
+             req.packagePricePoisha == 0 &&
+             req.get('mealsPerDay', null) == null;
+    }
+
+    function isMonthlyInitialSetupPackageRule(req, res, diffKeys) {
+      return req.get('billingType', '') in ['', 'monthly_package'] &&
+             res.get('billingType', '') in ['', null, 'monthly_package'] &&
+             isValidInitialPackageSelection(req, res, diffKeys);
+    }
+
+    function isValidCustomerInitialSetup(req, res, diffKeys) {
+      let resBType = res.get('billingType', '');
+      return diffKeys.hasOnly([
+               'packageId',
+               'packageName',
+               'packagePricePoisha',
+               'absenceDeductionPerDayPoisha',
+               'mealsPerDay',
+               'initialAdvanceAmountPoisha',
+               'mealStartingDate',
+               'initialAdvanceCompleted',
+               'securityDepositPoisha',
+               'securityDepositDate',
+               'securityDepositStatus',
+               'depositRequestStatus',
+               'profileImageUrl',
+               'profileImagePublicId',
+               'profileImageUpdatedAt',
+               'billingType',
+               'updatedAt'
+             ]) &&
+             (!('depositRequestStatus' in diffKeys) || req.depositRequestStatus == 'pending') &&
+             (resBType in ['', null] || !('billingType' in diffKeys)) &&
+             req.initialAdvanceAmountPoisha >= 100 &&
+             req.mealStartingDate.size() == 10 &&
+             req.securityDepositPoisha == req.initialAdvanceAmountPoisha &&
+             req.securityDepositDate.size() == 10 &&
+             req.securityDepositStatus == 'held' &&
+             (!('profileImagePublicId' in req) || req.profileImagePublicId.size() >= 1) &&
+             getAfter(/databases/$(database)/documents/security_deposits/$(request.auth.uid)).data.originalAmountPoisha == req.securityDepositPoisha &&
+             (isDailyInitialSetupPackageRule(req, res) || isMonthlyInitialSetupPackageRule(req, res, diffKeys));
+    }
+
+    function isValidResubmissionPackageSelection(req) {
+      return isValidId(req.packageId) &&
+             req.packageName.size() >= 1 &&
+             'mealsPerDay' in req &&
+             exists(/databases/$(database)/documents/packages/$(req.packageId)) &&
+             packageDataMatches(req, get(/databases/$(database)/documents/packages/$(req.packageId)).data);
+    }
+
+    function isValidCustomerDepositResubmission(req, diffKeys) {
+      let isDaily = req.get('billingType', '') == 'daily_itemized';
+      let depAfter = getAfter(/databases/$(database)/documents/security_deposits/$(request.auth.uid)).data;
+      return req.get('depositRequestStatus', '') == 'pending' &&
+             !('securityDepositRejectionReason' in req) &&
+             !('securityDepositReviewedBy' in req) &&
+             !('securityDepositReviewedAt' in req) &&
+             !('rejectionReasonCode' in req) &&
+             !('rejectedByUid' in req) &&
+             !('rejectedByName' in req) &&
+             !('rejectedByPhone' in req) &&
+             !('rejectedAt' in req) &&
+             !('rejectionMessage' in req) &&
+             diffKeys.hasOnly([
+               'status',
+               'depositRequestStatus',
+               'securityDepositRejectionReason',
+               'securityDepositReviewedBy',
+               'securityDepositReviewedAt',
+               'rejectionReasonCode',
+               'rejectedByUid',
+               'rejectedByName',
+               'rejectedByPhone',
+               'rejectedAt',
+               'rejectionMessage',
+               'packageId',
+               'packageName',
+               'packagePricePoisha',
+               'absenceDeductionPerDayPoisha',
+               'mealsPerDay',
+               'initialAdvanceAmountPoisha',
+               'mealStartingDate',
+               'initialAdvanceCompleted',
+               'securityDepositPoisha',
+               'securityDepositDate',
+               'securityDepositStatus',
+               'profileImageUrl',
+               'profileImagePublicId',
+               'profileImageUpdatedAt',
+               'billingType',
+               'updatedAt'
+             ]) &&
+             req.initialAdvanceCompleted == true &&
+             req.initialAdvanceAmountPoisha >= 100 &&
+             req.mealStartingDate.size() == 10 &&
+             req.securityDepositPoisha == req.initialAdvanceAmountPoisha &&
+             req.securityDepositDate.size() == 10 &&
+             req.securityDepositStatus == 'held' &&
+             (!('profileImagePublicId' in req) || req.profileImagePublicId.size() >= 1) &&
+             depAfter.originalAmountPoisha == req.securityDepositPoisha &&
+             depAfter.approvalStatus == 'pending' &&
+             (
+               (isDaily && req.packageId == '' && req.packageName == '' && req.packagePricePoisha == 0 && req.get('mealsPerDay', null) == null) ||
+               (!isDaily && req.get('billingType', '') in ['', 'monthly_package'] && isValidResubmissionPackageSelection(req))
+             );
+    }
+
+    function isValidCustomerSelfUpdate(req, res) {
+      let diffKeys = req.diff(res).affectedKeys();
+      let resInitDone = res.get('initialAdvanceCompleted', false) == true;
+      return res.userId == request.auth.uid &&
+             res.status != 'closed' &&
+             req.userId == res.userId &&
+             req.creditBalancePoisha == res.creditBalancePoisha &&
+             (!('leavingDate' in res) || req.leavingDate == res.leavingDate) &&
+             (
+               (
+                 req.status == res.status &&
+                 (
+                   (!resInitDone && req.get('initialAdvanceCompleted', false) == true && isValidCustomerInitialSetup(req, res, diffKeys)) ||
+                   (!resInitDone && diffKeys.hasOnly(['billingType', 'updatedAt']) && isValidCustomerBillingTypeOnboarding(req, res)) ||
+                   (
+                     diffKeys.hasOnly(['fullName', 'phone', 'email', 'profileImageUrl', 'profileImagePublicId', 'profileImageUpdatedAt', 'updatedAt']) &&
+                     req.packageId == res.packageId &&
+                     req.packageName == res.packageName &&
+                     req.packagePricePoisha == res.packagePricePoisha &&
+                     req.get('mealsPerDay', null) == res.get('mealsPerDay', null) &&
+                     (!('email' in req) || (req.email == res.get('email', null) || (request.auth.token.get('email_verified', false) == true && req.email == request.auth.token.get('email', ''))))
+                   )
+                 )
+               ) ||
+               ((res.status == 'rejected' || (res.status == 'pending' && !resInitDone)) && req.status == 'pending' && isValidCustomerDepositResubmission(req, diffKeys))
+             );
+    }
+
+    match /customers/{customerId} {
+      allow get: if isSignedIn() && ((resource == null && customerId == request.auth.uid) || (resource != null && resource.data.userId == request.auth.uid) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+                       isValidId(customerId) &&
+                       isValidCustomer(request.resource.data) &&
+                       request.resource.data.keys().hasAll(['userId', 'fullName', 'phone', 'packageId', 'packageName', 'packagePricePoisha', 'joiningDate', 'status', 'creditBalancePoisha', 'createdAt', 'updatedAt']) &&
+                       request.resource.data.keys().hasOnly(['userId', 'fullName', 'phone', 'email', 'customerCode', 'profileImageUrl', 'profileImagePublicId', 'profileImageUpdatedAt', 'packageId', 'packageName', 'packagePricePoisha', 'absenceDeductionPerDayPoisha', 'mealsPerDay', 'packageEffectiveDate', 'joiningDate', 'mealStartingDate', 'leavingDate', 'initialAdvanceAmountPoisha', 'initialAdvanceCompleted', 'securityDepositPoisha', 'securityDepositDate', 'securityDepositStatus', 'securityDepositRefundedPoisha', 'securityDepositRefundDate', 'status', 'creditBalancePoisha', 'billingType', 'billingTypeEffectiveDate', 'depositRequestStatus', 'securityDepositReviewedBy', 'securityDepositReviewedAt', 'securityDepositRejectionReason', 'createdAt', 'updatedAt']) &&
+                       (isAdmin() || (
+                         customerId == request.auth.uid &&
+                         request.resource.data.userId == request.auth.uid &&
+                         request.resource.data.status == 'pending' &&
+                         request.resource.data.packageId == '' &&
+                         request.resource.data.packageName == '' &&
+                         request.resource.data.packagePricePoisha == 0 &&
+                         request.resource.data.creditBalancePoisha == 0 &&
+                         request.resource.data.get('billingType', '') in ['', 'monthly_package', 'daily_itemized'] &&
+                         request.resource.data.get('billingTypeEffectiveDate', '') == '' &&
+                         request.resource.data.get('packageEffectiveDate', '') == '' &&
+                         !('depositRequestStatus' in request.resource.data) &&
+                         !('securityDepositReviewedBy' in request.resource.data) &&
+                         !('securityDepositReviewedAt' in request.resource.data) &&
+                         !('securityDepositRejectionReason' in request.resource.data) &&
+                         request.resource.data.get('profileImageUrl', '') == '' &&
+                         request.resource.data.get('profileImagePublicId', '') == '' &&
+                         request.resource.data.get('leavingDate', '') == '' &&
+                         request.resource.data.get('initialAdvanceAmountPoisha', 0) == 0 &&
+                         request.resource.data.get('mealStartingDate', '') == '' &&
+                         request.resource.data.get('initialAdvanceCompleted', false) == false &&
+                         request.resource.data.get('securityDepositPoisha', 0) == 0 &&
+                         request.resource.data.get('securityDepositDate', '') == '' &&
+                         request.resource.data.get('securityDepositStatus', 'held') == 'held' &&
+                         request.resource.data.get('securityDepositRefundedPoisha', 0) == 0 &&
+                         request.resource.data.get('securityDepositRefundDate', '') == ''
+                       ));
+      allow update: if isSignedIn() &&
+                       isValidId(customerId) &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       (isAdmin() || isValidCustomerSelfUpdate(request.resource.data, resource.data)) &&
+                       isValidCustomer(request.resource.data);
+      allow delete: if isAdmin();
+
+      match /recentCustomItems/{itemId} {
+        allow get, list: if isSignedIn() && (isOwner(customerId) || isAdmin());
+        allow create: if isSignedIn() &&
+                         isValidId(customerId) &&
+                         isValidId(itemId) &&
+                         (isOwner(customerId) || isAdmin()) &&
+                         isValidRecentCustomItem(incoming(), customerId) &&
+                         incoming().keys().hasAll(['customerUid', 'name', 'nameBn', 'unitPricePoisha', 'lastQuantity', 'useCount', 'createdAt', 'lastUsedAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['customerUid', 'name', 'nameBn', 'unitPricePoisha', 'lastQuantity', 'mealType', 'useCount', 'createdAt', 'lastUsedAt', 'updatedAt']);
+        allow update: if isSignedIn() &&
+                         isValidId(customerId) &&
+                         isValidId(itemId) &&
+                         (isOwner(customerId) || isAdmin()) &&
+                         isValidRecentCustomItem(incoming(), customerId) &&
+                         incoming().customerUid == existing().customerUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'nameBn', 'unitPricePoisha', 'lastQuantity', 'mealType', 'useCount', 'lastUsedAt', 'updatedAt']);
+        allow delete: if isSignedIn() && (isOwner(customerId) || isAdmin());
+      }
+    }
+
+    function isValidRecentCustomItem(data, customerId) {
+      return data.customerUid is string && data.customerUid == customerId && data.customerUid.size() >= 1 && data.customerUid.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.nameBn is string && data.nameBn.size() >= 1 && data.nameBn.size() <= 80 &&
+             data.unitPricePoisha is int && data.unitPricePoisha >= 1 && data.unitPricePoisha <= 10000000 &&
+             data.lastQuantity is int && data.lastQuantity >= 1 && data.lastQuantity <= 50 &&
+             (!('mealType' in data) || data.mealType in ['breakfast', 'lunch', 'dinner']) &&
+             data.useCount is int && data.useCount >= 1 && data.useCount <= 1000000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.lastUsedAt is timestamp && data.lastUsedAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidInitialDepositCreate(depositId, inc) {
+      let cBefore = get(/databases/$(database)/documents/customers/$(request.auth.uid)).data;
+      let cAfter = getAfter(/databases/$(database)/documents/customers/$(request.auth.uid)).data;
+      return depositId == request.auth.uid &&
+             inc.userId == request.auth.uid &&
+             inc.customerId == request.auth.uid &&
+             inc.originalAmountPoisha >= 100 &&
+             inc.refundedAmountPoisha == 0 &&
+             inc.remainingAmountPoisha == inc.originalAmountPoisha &&
+             inc.status == 'held' &&
+             inc.get('approvalStatus', 'pending') == 'pending' &&
+             !('reviewedBy' in inc) &&
+             !('reviewedAt' in inc) &&
+             !('rejectionReason' in inc) &&
+             inc.depositDate.size() == 10 &&
+             exists(/databases/$(database)/documents/customers/$(request.auth.uid)) &&
+             cBefore.status != 'closed' &&
+             (
+               cBefore.get('initialAdvanceCompleted', false) != true ||
+               (cBefore.status == 'rejected' && cAfter.status == 'pending' && cAfter.get('depositRequestStatus', '') == 'pending')
+             ) &&
+             cAfter.initialAdvanceCompleted == true &&
+             cAfter.securityDepositPoisha == inc.originalAmountPoisha;
+    }
+
+    function isValidDepositResubmissionUpdate(depositId, inc, ex) {
+      let cBefore = get(/databases/$(database)/documents/customers/$(request.auth.uid)).data;
+      let cAfter = getAfter(/databases/$(database)/documents/customers/$(request.auth.uid)).data;
+      return depositId == request.auth.uid &&
+             ex.userId == request.auth.uid &&
+             ex.customerId == request.auth.uid &&
+             inc.userId == ex.userId &&
+             inc.customerId == ex.customerId &&
+             inc.createdAt == ex.createdAt &&
+             exists(/databases/$(database)/documents/customers/$(request.auth.uid)) &&
+             (cBefore.status == 'rejected' || (cBefore.status == 'pending' && cBefore.get('initialAdvanceCompleted', false) == false)) &&
+             cAfter.status == 'pending' &&
+             cAfter.get('depositRequestStatus', '') == 'pending' &&
+             cAfter.securityDepositPoisha == inc.originalAmountPoisha &&
+             inc.originalAmountPoisha >= 100 &&
+             inc.refundedAmountPoisha == 0 &&
+             inc.remainingAmountPoisha == inc.originalAmountPoisha &&
+             inc.status == 'held' &&
+             inc.approvalStatus == 'pending' &&
+             inc.depositDate.size() == 10 &&
+             !('reviewedBy' in inc) &&
+             !('reviewedAt' in inc) &&
+             !('rejectionReason' in inc) &&
+             inc.diff(ex).affectedKeys().hasOnly([
+               'customerName',
+               'originalAmountPoisha',
+               'refundedAmountPoisha',
+               'remainingAmountPoisha',
+               'depositDate',
+               'mealStartingDate',
+               'paymentMethod',
+               'transactionRef',
+               'senderNumber',
+               'senderAccount',
+               'status',
+               'approvalStatus',
+               'reviewedBy',
+               'reviewedAt',
+               'rejectionReason',
+               'submissionCount',
+               'notes',
+               'updatedAt'
+             ]);
+    }
+
+    match /security_deposits/{depositId} {
+      allow get: if isSignedIn() && (resource == null || depositId == request.auth.uid || existing().userId == request.auth.uid || existing().customerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || resource.data.customerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+                       isValidId(depositId) &&
+                       isValidSecurityDeposit(incoming()) &&
+                       incoming().keys().hasAll(['userId', 'customerId', 'customerName', 'originalAmountPoisha', 'refundedAmountPoisha', 'remainingAmountPoisha', 'depositDate', 'paymentMethod', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'customerId', 'customerName', 'originalAmountPoisha', 'refundedAmountPoisha', 'remainingAmountPoisha', 'depositDate', 'mealStartingDate', 'paymentMethod', 'transactionRef', 'senderNumber', 'senderAccount', 'status', 'refundDate', 'notes', 'approvalStatus', 'reviewedBy', 'reviewedAt', 'rejectionReason', 'submissionCount', 'createdAt', 'updatedAt']) &&
+                       (isAdmin() || isValidInitialDepositCreate(depositId, incoming()));
+      allow update: if isSignedIn() &&
+                       isValidId(depositId) &&
+                       isValidSecurityDeposit(incoming()) &&
+                       (
+                         (
+                           isAdmin() &&
+                           incoming().userId == existing().userId &&
+                           incoming().customerId == existing().customerId &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'customerName',
+                             'originalAmountPoisha',
+                             'refundedAmountPoisha',
+                             'remainingAmountPoisha',
+                             'depositDate',
+                             'mealStartingDate',
+                             'paymentMethod',
+                             'transactionRef',
+                             'senderNumber',
+                             'senderAccount',
+                             'status',
+                             'refundDate',
+                             'notes',
+                             'approvalStatus',
+                             'reviewedBy',
+                             'reviewedAt',
+                             'rejectionReason',
+                             'submissionCount',
+                             'updatedAt'
+                           ])
+                         ) ||
+                         isValidDepositResubmissionUpdate(depositId, incoming(), existing())
+                       );
+      allow delete: if false;
+    }
+
+    match /refunds/{refundId} {
+      allow get: if isSignedIn() && (resource == null || existing().userId == request.auth.uid || existing().customerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || resource.data.customerId == request.auth.uid || isAdmin());
+      allow create: if isAdmin() &&
+                       isValidId(refundId) &&
+                       isValidRefundRecord(incoming()) &&
+                       incoming().keys().hasAll(['userId', 'customerId', 'customerName', 'refundType', 'amountPoisha', 'refundMethod', 'refundDate', 'processedBy', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'customerId', 'customerName', 'refundType', 'amountPoisha', 'refundMethod', 'transactionRef', 'refundDate', 'notes', 'processedBy', 'depositId', 'billingMonth', 'createdAt']);
+      allow update, delete: if false;
+    }
+
+    match /packages/{packageId} {
+      allow get, list: if isSignedIn();
+      allow create: if isAdmin() &&
+                       isValidId(packageId) &&
+                       isValidPackage(incoming()) &&
+                       incoming().keys().hasAll(['name', 'nameBn', 'pricePoisha', 'mealsPerDay', 'includedMeals', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'nameBn', 'pricePoisha', 'absenceDeductionPerDayPoisha', 'mealsPerDay', 'includedMeals', 'description', 'active', 'createdAt', 'updatedAt']);
+      allow update: if isAdmin() &&
+                       isValidId(packageId) &&
+                       isValidPackage(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'nameBn', 'pricePoisha', 'absenceDeductionPerDayPoisha', 'mealsPerDay', 'includedMeals', 'description', 'active', 'updatedAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /menus/{menuId} {
+      allow get, list: if isSignedIn();
+      allow create: if isAdmin() &&
+                       isValidId(menuId) &&
+                       isValidMenu(incoming()) &&
+                       incoming().keys().hasAll(['mealType', 'itemName', 'itemNameBn', 'quantityLabel', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['mealType', 'itemName', 'itemNameBn', 'quantityLabel', 'active', 'createdAt', 'updatedAt']);
+      allow update: if isAdmin() &&
+                       isValidId(menuId) &&
+                       isValidMenu(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['mealType', 'itemName', 'itemNameBn', 'quantityLabel', 'active', 'updatedAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /extra_food_items/{itemId} {
+      allow get, list: if isSignedIn();
+      allow create: if isAdmin() &&
+                       isValidId(itemId) &&
+                       isValidExtraFoodItem(incoming()) &&
+                       incoming().keys().hasAll(['name', 'nameBn', 'category', 'pricePoisha', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'nameBn', 'category', 'pricePoisha', 'active', 'createdAt', 'updatedAt']);
+      allow update: if isAdmin() &&
+                       isValidId(itemId) &&
+                       isValidExtraFoodItem(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'nameBn', 'category', 'pricePoisha', 'active', 'updatedAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /extra_food_entries/{entryId} {
+      allow get: if isSignedIn() && ((resource == null && entryId.matches('^cust_' + request.auth.uid + '_.*')) || (resource != null && (resource.data.userId == request.auth.uid || resource.data.customerId == request.auth.uid)) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || resource.data.customerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+                       isValidId(entryId) &&
+                       isValidExtraFoodEntry(request.resource.data) &&
+                       (isAdmin() || (
+                         isActiveCustomer() &&
+                         !isDailyItemizedCustomer(request.auth.uid) &&
+                         request.resource.data.userId == request.auth.uid &&
+                         request.resource.data.customerId == request.auth.uid &&
+                         request.resource.data.status in ['pending', 'recorded'] &&
+                         (!('source' in request.resource.data) || request.resource.data.source in ['catalog', 'custom']) &&
+                         (!('creatorRole' in request.resource.data) || request.resource.data.creatorRole == 'customer') &&
+                         (
+                           (
+                             'source' in request.resource.data &&
+                             request.resource.data.source == 'custom' &&
+                             'foodItemId' in request.resource.data &&
+                             request.resource.data.foodItemId.matches('^custom_.*') &&
+                             request.resource.data.unitPricePoisha >= 1
+                           ) || (
+                             (!('source' in request.resource.data) || request.resource.data.source == 'catalog') &&
+                             'foodItemId' in request.resource.data &&
+                             exists(/databases/$(database)/documents/extra_food_items/$(request.resource.data.foodItemId)) &&
+                             get(/databases/$(database)/documents/extra_food_items/$(request.resource.data.foodItemId)).data.active == true &&
+                             get(/databases/$(database)/documents/extra_food_items/$(request.resource.data.foodItemId)).data.pricePoisha == request.resource.data.unitPricePoisha
+                           )
+                         )
+                       ));
+      allow update: if isAdmin() &&
+                       isValidId(entryId) &&
+                       isValidExtraFoodEntry(request.resource.data) &&
+                       request.resource.data.userId == resource.data.userId &&
+                       request.resource.data.customerId == resource.data.customerId &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['foodName', 'mealType', 'entryDate', 'billingMonth', 'quantity', 'unitPricePoisha', 'totalPricePoisha', 'status', 'note', 'updatedAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /daily_bills/{billId} {
+      allow get: if isSignedIn() && ((resource == null && billId.matches('^db_' + request.auth.uid + '_.*')) || (resource != null && (resource.data.userId == request.auth.uid || resource.data.customerId == request.auth.uid)) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || resource.data.customerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+                       isValidId(billId) &&
+                       isValidDailyBill(incoming()) &&
+                       incoming().keys().hasAll(['userId', 'customerId', 'customerName', 'billingMonth', 'billDate', 'items', 'itemCount', 'grandTotalPoisha', 'status', 'createdByUid', 'creatorRole', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'customerId', 'customerName', 'billingMonth', 'billDate', 'items', 'itemCount', 'grandTotalPoisha', 'note', 'status', 'createdByUid', 'creatorRole', 'createdAt', 'updatedAt']) &&
+                       (
+                         (isAdmin() && incoming().creatorRole == 'admin' && incoming().createdByUid == request.auth.uid) ||
+                         (
+                           isActiveCustomer() &&
+                           isDailyItemizedCustomer(request.auth.uid) &&
+                           incoming().userId == request.auth.uid &&
+                           incoming().customerId == request.auth.uid &&
+                           incoming().createdByUid == request.auth.uid &&
+                           incoming().creatorRole == 'customer' &&
+                           incoming().status == 'active'
+                         )
+                       );
+      allow update: if isSignedIn() &&
+                       isValidId(billId) &&
+                       isValidDailyBill(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().customerId == existing().customerId &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['customerName', 'billDate', 'billingMonth', 'items', 'itemCount', 'grandTotalPoisha', 'note', 'status', 'updatedAt']) &&
+                       (isAdmin() || (
+                         isActiveCustomer() &&
+                         isDailyItemizedCustomer(request.auth.uid) &&
+                         existing().userId == request.auth.uid
+                       ));
+      allow delete: if isAdmin() || (
+                       isActiveCustomer() &&
+                       isDailyItemizedCustomer(request.auth.uid) &&
+                       existing().userId == request.auth.uid
+                     );
+    }
+
+    match /absence_requests/{requestId} {
+      allow get: if isSignedIn() && ((resource != null && (resource.data.userId == request.auth.uid || resource.data.customerId == request.auth.uid)) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || resource.data.customerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       isValidAbsenceRequest(request.resource.data) &&
+                       (isAdmin() || (
+                         isActiveCustomer() &&
+                         !isDailyItemizedCustomer(request.auth.uid) &&
+                         request.resource.data.userId == request.auth.uid &&
+                         request.resource.data.customerId == request.auth.uid &&
+                         request.resource.data.status == 'pending' &&
+                         request.resource.data.deductionPoisha == 0
+                       ));
+      allow update: if isAdmin() &&
+                       isValidId(requestId) &&
+                       isValidAbsenceRequest(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().customerId == existing().customerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['daysCount', 'mealsSkippedCount', 'deductionPoisha', 'status', 'reviewedBy', 'updatedAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /billing_cycles/{billId} {
+      allow get: if isSignedIn() && (resource == null || existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAdmin() &&
+                       isValidId(billId) &&
+                       isValidBillingCycle(incoming()) &&
+                       incoming().keys().hasAll(['userId', 'customerId', 'customerName', 'billingMonth', 'packageId', 'packageName', 'packagePricePoisha', 'absenceDeductionPoisha', 'extraFoodTotalPoisha', 'otherChargesPoisha', 'creditsAppliedPoisha', 'finalBillPoisha', 'totalPaidPoisha', 'remainingDuePoisha', 'advanceCreditPoisha', 'status', 'locked', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'customerId', 'customerName', 'billingMonth', 'packageId', 'packageName', 'packagePricePoisha', 'absenceDeductionPerDayPoisha', 'absenceDeductionPoisha', 'extraFoodTotalPoisha', 'otherChargesPoisha', 'creditsAppliedPoisha', 'finalBillPoisha', 'totalPaidPoisha', 'remainingDuePoisha', 'advanceCreditPoisha', 'status', 'locked', 'serviceDays', 'daysInMonth', 'totalApprovedAbsenceDays', 'eligibleAbsenceDays', 'nonDeductibleAbsenceDays', 'closureBill', 'billingType', 'dailyBillsTotalPoisha', 'createdAt', 'updatedAt']);
+      allow update: if isAdmin() &&
+                       isValidId(billId) &&
+                       isValidBillingCycle(incoming()) &&
+                       existing().locked == false &&
+                       incoming().userId == existing().userId &&
+                       incoming().customerId == existing().customerId &&
+                       incoming().billingMonth == existing().billingMonth &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'customerName',
+                         'packageId',
+                         'packageName',
+                         'packagePricePoisha',
+                         'absenceDeductionPerDayPoisha',
+                         'absenceDeductionPoisha',
+                         'extraFoodTotalPoisha',
+                         'otherChargesPoisha',
+                         'creditsAppliedPoisha',
+                         'finalBillPoisha',
+                         'totalPaidPoisha',
+                         'remainingDuePoisha',
+                         'advanceCreditPoisha',
+                         'status',
+                         'locked',
+                         'serviceDays',
+                         'daysInMonth',
+                         'totalApprovedAbsenceDays',
+                         'eligibleAbsenceDays',
+                         'nonDeductibleAbsenceDays',
+                         'closureBill',
+                         'billingType',
+                         'dailyBillsTotalPoisha',
+                         'updatedAt'
+                       ]);
+      allow delete: if isAdmin() &&
+                       existing().locked == false &&
+                       existing().finalBillPoisha == 0 &&
+                       existing().totalPaidPoisha == 0;
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isSignedIn() && (resource == null || existing().userId == request.auth.uid || existing().customerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || resource.data.customerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+                       isValidId(paymentId) &&
+                       isValidPayment(incoming()) &&
+                       (isAdmin() || (
+                         incoming().userId == request.auth.uid &&
+                         (
+                           (
+                             isActiveCustomer() &&
+                             incoming().customerId is string &&
+                             incoming().paymentType in ['advance', 'partial', 'full'] &&
+                             incoming().status == 'pending' &&
+                             !('verifiedBy' in incoming())
+                           ) || (
+                             (
+                               paymentId == ('dep_init_' + request.auth.uid) &&
+                               incoming().customerId == request.auth.uid &&
+                               incoming().paymentType == 'security_deposit' &&
+                               incoming().status in ['pending', 'verified'] &&
+                               !('verifiedBy' in incoming()) &&
+                               incoming().billingMonth == incoming().paymentDate[0:7] &&
+                               (
+                                 (
+                                   existsAfter(/databases/$(database)/documents/security_deposits/$(request.auth.uid)) &&
+                                   incoming().amountPoisha == getAfter(/databases/$(database)/documents/security_deposits/$(request.auth.uid)).data.originalAmountPoisha
+                                 ) || (
+                                   exists(/databases/$(database)/documents/customers/$(request.auth.uid)) &&
+                                   (
+                                     incoming().amountPoisha == get(/databases/$(database)/documents/customers/$(request.auth.uid)).data.securityDepositPoisha ||
+                                     incoming().amountPoisha == get(/databases/$(database)/documents/customers/$(request.auth.uid)).data.initialAdvanceAmountPoisha
+                                   )
+                                 )
+                               )
+                             ) || (
+                               paymentId.matches('^dep_resub_' + request.auth.uid + '_[a-zA-Z0-9_-]{1,40}$') &&
+                               incoming().customerId == request.auth.uid &&
+                               incoming().paymentType == 'security_deposit' &&
+                               incoming().status == 'pending' &&
+                               !('verifiedBy' in incoming()) &&
+                               incoming().billingMonth == incoming().paymentDate[0:7] &&
+                               exists(/databases/$(database)/documents/customers/$(request.auth.uid)) &&
+                               (
+                                 get(/databases/$(database)/documents/customers/$(request.auth.uid)).data.status == 'rejected' ||
+                                 (
+                                   get(/databases/$(database)/documents/customers/$(request.auth.uid)).data.status == 'pending' &&
+                                   get(/databases/$(database)/documents/customers/$(request.auth.uid)).data.get('initialAdvanceCompleted', false) == false
+                                 )
+                               ) &&
+                               getAfter(/databases/$(database)/documents/customers/$(request.auth.uid)).data.status == 'pending' &&
+                               incoming().amountPoisha == getAfter(/databases/$(database)/documents/customers/$(request.auth.uid)).data.securityDepositPoisha
+                             )
+                           )
+                         )
+                       ));
+      allow update: if isAdmin() &&
+                       isValidId(paymentId) &&
+                       isValidPayment(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().customerId == existing().customerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedBy', 'notes', 'amountPoisha', 'paymentMethod', 'paymentType', 'transactionRef', 'senderNumber', 'senderAccount', 'paymentDate', 'billingMonth', 'updatedAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && (resource == null || existing().userId == request.auth.uid || (isAdmin() && existing().targetRole == 'admin'));
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || (isAdmin() && resource.data.targetRole == 'admin'));
+      allow create: if isSignedIn() &&
+                       isValidId(notificationId) &&
+                       isValidNotification(incoming()) &&
+                       incoming().keys().hasAll(['userId', 'targetRole', 'title', 'titleBn', 'message', 'messageBn', 'category', 'read', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'targetRole', 'title', 'titleBn', 'message', 'messageBn', 'category', 'relatedCustomerId', 'relatedCustomerName', 'relatedCustomerPhone', 'registrationTimeLabel', 'read', 'createdAt']) &&
+                       (isAdmin() || (
+                         incoming().targetRole == 'admin' &&
+                         incoming().userId == 'admin' &&
+                         incoming().read == false &&
+                         (!('relatedCustomerId' in incoming()) || incoming().relatedCustomerId == request.auth.uid)
+                       ));
+      allow update: if isSignedIn() &&
+                       isValidId(notificationId) &&
+                       isValidNotification(incoming()) &&
+                       ((isAdmin() && existing().targetRole == 'admin') || existing().userId == request.auth.uid) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['read', 'dismissedBy']);
+      allow delete: if isAdmin();
+    }
+
+    match /phone_index/{phoneDigits} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create, delete: if isSignedIn() && (isAdmin() || request.resource.data.uid == request.auth.uid || resource.data.uid == request.auth.uid);
+    }
+
+    match /customer_codes/{code} {
+      allow get: if isSignedIn();
+      allow list: if isAdmin();
+      allow create: if isSignedIn() &&
+                       code.matches('^[1-9][0-9]{3}$') &&
+                       incoming().keys().hasAll(['uid', 'code', 'createdAt']) &&
+                       incoming().keys().hasOnly(['uid', 'code', 'createdAt']) &&
+                       incoming().code == code &&
+                       (isAdmin() || incoming().uid == request.auth.uid) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time;
+      allow update, delete: if isAdmin();
+    }
+
+    match /audit_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(logId) &&
+                       isValidAuditLog(incoming()) &&
+                       incoming().keys().hasAll(['actorUid', 'actorName', 'action', 'entityType', 'entityId', 'summary', 'createdAt']) &&
+                       incoming().keys().hasOnly(['actorUid', 'actorName', 'action', 'entityType', 'entityId', 'customerId', 'summary', 'createdAt']);
+      allow update, delete: if false;
+    }
+
+    match /settings/{settingId} {
+      allow get: if isSignedIn();
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(settingId) &&
+                       isValidSettings(incoming()) &&
+                       incoming().keys().hasAll(['messName', 'address', 'phone', 'absenceMode', 'defaultDaysInMonth', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['messName', 'address', 'phone', 'absenceMode', 'defaultDaysInMonth', 'updatedAt']);
+      allow update: if isAdmin() &&
+                       isValidId(settingId) &&
+                       isValidSettings(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['messName', 'address', 'phone', 'absenceMode', 'defaultDaysInMonth', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /app_config/payment_accounts {
+      allow get: if isSignedIn();
+      allow list: if isRootOwner();
+      allow create, update: if isRootOwner() &&
+                               isValidPaymentAccounts(incoming()) &&
+                               incoming().keys().hasAll(['updatedBy', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['bkashNumber', 'nagadNumber', 'rocketNumber', 'bankAccountNumber', 'bankName', 'bankBranch', 'accountHolderName', 'updatedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+  }
+}
