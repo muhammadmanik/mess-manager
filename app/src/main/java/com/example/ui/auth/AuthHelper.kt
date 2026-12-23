@@ -38,7 +38,6 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.R
 import com.example.util.PhoneUtils
 import com.example.util.tr
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -177,10 +176,25 @@ suspend fun requestGoogleAuthCredential(
 ): AuthCredential {
     val activity = context.findActivity()
         ?: throw IllegalStateException("Unable to launch Google Sign-In without an Activity context")
+    val clientIdResId = context.resources.getIdentifier(
+        "default_web_client_id",
+        "string",
+        context.packageName
+    )
+    if (clientIdResId == 0) {
+        throw IllegalStateException(
+            "Google Sign-In configuration missing: default_web_client_id not found. Ensure app/google-services.json includes a client_type 3 Web OAuth client."
+        )
+    }
     val clientId = try {
-        context.getString(R.string.default_web_client_id)
+        context.getString(clientIdResId).trim()
     } catch (_: Exception) {
-        throw IllegalStateException("Google Sign-In configuration missing: default_web_client_id not found")
+        ""
+    }
+    if (clientId.isEmpty()) {
+        throw IllegalStateException(
+            "Google Sign-In configuration missing: default_web_client_id is empty."
+        )
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
     val request = GetCredentialRequest.Builder()
