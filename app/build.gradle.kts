@@ -24,7 +24,7 @@ android {
     val updateMetadataUrl = (project.findProperty("APP_UPDATE_METADATA_URL") as? String)
       ?.trim()
       ?.takeIf { it.isNotEmpty() }
-      ?: "https://REPLACE-WITH-YOUR-R2-DOMAIN/releases/latest.json"
+      ?: "https://raw.githubusercontent.com/muhammadmanik/mess-manager/main/latest.json"
     buildConfigField("String", "UPDATE_METADATA_URL", "\"$updateMetadataUrl\"")
   }
 
