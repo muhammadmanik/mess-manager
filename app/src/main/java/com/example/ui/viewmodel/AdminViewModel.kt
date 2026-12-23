@@ -18,6 +18,7 @@ import com.example.data.model.ExtraFoodEntry
 import com.example.data.model.ExtraFoodItem
 import com.example.data.model.MealPackage
 import com.example.data.model.MessSettings
+import com.example.data.model.NameChangeRequest
 import com.example.data.model.PaymentAccountsConfig
 import com.example.data.model.PaymentRecord
 import com.example.data.model.RecentCustomItem
@@ -47,6 +48,14 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+data class ContactAdminOption(
+    val uid: String,
+    val name: String,
+    val roleLabel: String, // "Owner" | "Admin"
+    val phone: String,
+    val email: String = ""
+)
+
 data class AdminDashboardData(
     val userAccount: UserAccount? = null,
     val customers: List<CustomerProfile> = emptyList(),
@@ -59,6 +68,7 @@ data class AdminDashboardData(
     val extraFoodEntries: List<ExtraFoodEntry> = emptyList(),
     val dailyBills: List<DailyBill> = emptyList(),
     val absenceRequests: List<AbsenceRequest> = emptyList(),
+    val nameChangeRequests: List<NameChangeRequest> = emptyList(),
     val billingCycles: List<BillingCycle> = emptyList(),
     val payments: List<PaymentRecord> = emptyList(),
     val securityDeposits: List<SecurityDeposit> = emptyList(),
@@ -72,6 +82,113 @@ data class AdminDashboardData(
     val referenceTodayDate: String = BillingCalculator.todayDate(),
     val currentAdminId: String = ""
 ) {
+    fun nameChangeRequestsForCustomer(customer: CustomerProfile): List<NameChangeRequest> {
+        val keys = setOf(customer.id, customer.userId).filter { it.isNotBlank() }.toSet()
+        return nameChangeRequests.filter { it.customerId in keys || it.userId in keys }
+    }
+
+    val pendingNameChangeCount: Int
+        get() = nameChangeRequests.count { it.status.equals("pending", ignoreCase = true) }
+
+    fun pendingRequestsCountForCustomer(customer: CustomerProfile): Int {
+        val keys = setOf(customer.id, customer.userId).filter { it.isNotBlank() }.toSet()
+        val nameReqs = nameChangeRequests.count {
+            (it.customerId in keys || it.userId in keys) && it.status.equals("pending", ignoreCase = true)
+        }
+        val absReqs = absenceRequests.count {
+            (it.customerId in keys || it.userId in keys) && it.status.equals("pending", ignoreCase = true)
+        }
+        val payReqs = payments.count {
+            (it.customerId in keys || it.userId in keys) && it.status.equals("pending", ignoreCase = true)
+        }
+        val extraReqs = extraFoodEntries.count {
+            (it.customerId in keys || it.userId in keys) && it.status.equals("pending", ignoreCase = true)
+        }
+        return nameReqs + absReqs + payReqs + extraReqs
+    }
+
+    fun selectableContactAdmins(): List<ContactAdminOption> {
+        val result = mutableListOf<ContactAdminOption>()
+        val seenUids = mutableSetOf<String>()
+        val rootEmail = com.example.data.repository.MessRepository.OWNER_ADMIN_EMAIL
+
+        // 1. Always include Root Owner first (from users list or current user if isRootOwner)
+        val ownerUser = users.firstOrNull { it.email.equals(rootEmail, ignoreCase = true) }
+            ?: userAccount?.takeIf { it.email.equals(rootEmail, ignoreCase = true) || isRootOwner }
+        if (ownerUser != null) {
+            val uid = ownerUser.userId.ifBlank { ownerUser.id }.ifBlank { if (isRootOwner) currentAdminId else "root_owner" }
+            val ownerPhone = ownerUser.phone.orEmpty().trim()
+                .ifBlank { customers.firstOrNull { it.userId == uid }?.phone.orEmpty().trim() }
+                .ifBlank { settings.phone.takeIf { settings.selectedContactAdminUid.isBlank() || settings.selectedContactAdminUid == uid }.orEmpty().trim() }
+            val ownerName = ownerUser.fullName.trim()
+                .ifBlank { "Owner" }
+            result.add(
+                ContactAdminOption(
+                    uid = uid,
+                    name = ownerName,
+                    roleLabel = "Owner",
+                    phone = ownerPhone,
+                    email = ownerUser.email.orEmpty().ifBlank { rootEmail }
+                )
+            )
+            seenUids.add(uid)
+        } else if (isRootOwner && currentAdminId.isNotBlank()) {
+            result.add(
+                ContactAdminOption(
+                    uid = currentAdminId,
+                    name = currentAdminName.ifBlank { "Owner" },
+                    roleLabel = "Owner",
+                    phone = currentAdminPhone,
+                    email = rootEmail
+                )
+            )
+            seenUids.add(currentAdminId)
+        }
+
+        // 2. Include all authorized admins
+        authorizedAdmins.forEach { record ->
+            val uid = record.uid.ifBlank { return@forEach }
+            if (!seenUids.add(uid)) return@forEach
+            val linkedUser = users.firstOrNull { it.userId == uid || it.id == uid }
+            val linkedCustomer = customers.firstOrNull { it.userId == uid || it.id == uid }
+            val recEmail = record.email.orEmpty()
+            val resolvedName = linkedUser?.fullName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: record.label.trim().takeIf { it.isNotEmpty() }
+                ?: linkedCustomer?.fullName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: recEmail.substringBefore("@").ifBlank { "Admin" }
+            val resolvedPhone = linkedUser?.phone?.trim()?.takeIf { it.isNotEmpty() }
+                ?: record.phone?.trim()?.takeIf { it.isNotEmpty() }
+                ?: linkedCustomer?.phone?.trim().orEmpty()
+            val role = if (recEmail.equals(rootEmail, ignoreCase = true) || linkedUser?.email.equals(rootEmail, ignoreCase = true)) {
+                "Owner"
+            } else {
+                "Admin"
+            }
+            result.add(
+                ContactAdminOption(
+                    uid = uid,
+                    name = resolvedName,
+                    roleLabel = role,
+                    phone = resolvedPhone,
+                    email = recEmail.ifBlank { linkedUser?.email.orEmpty() }
+                )
+            )
+        }
+
+        // 3. Fallback: if current admin wasn't listed (e.g. non-owner admin viewing settings), include self
+        if (currentAdminId.isNotBlank() && seenUids.add(currentAdminId)) {
+            result.add(
+                ContactAdminOption(
+                    uid = currentAdminId,
+                    name = currentAdminName.ifBlank { "Admin" },
+                    roleLabel = if (isRootOwner) "Owner" else "Admin",
+                    phone = currentAdminPhone,
+                    email = userAccount?.email.orEmpty()
+                )
+            )
+        }
+        return result
+    }
     val currentAdminName: String
         get() = userAccount?.fullName?.trim()?.takeIf { it.isNotEmpty() }
             ?: authorizedAdmins.firstOrNull { it.uid == currentAdminId }?.label?.trim()?.takeIf { it.isNotEmpty() }
@@ -671,7 +788,7 @@ class AdminViewModel(
             } else {
                 messRepo.observeRecentCustomItems(uid)
                     .catch { error ->
-                        if (error is CancellationException && error !is FirebaseFirestoreException) throw error
+                        if (error is CancellationException) throw error
                         emit(emptyList())
                     }
             }
@@ -686,9 +803,14 @@ class AdminViewModel(
         adminRepo.observeAllSecurityDeposits(),
         adminRepo.observeAllRefunds(),
         adminRepo.observeAllDailyBills(),
-        messRepo.observePaymentAccounts()
-    ) { deposits, refunds, dailyBills, paymentAccounts ->
-        listOf(deposits, refunds, dailyBills, paymentAccounts)
+        messRepo.observePaymentAccounts(),
+        adminRepo.observeAllNameChangeRequests()
+            .catch { error ->
+                if (error is CancellationException) throw error
+                emit(emptyList())
+            }
+    ) { deposits, refunds, dailyBills, paymentAccounts, nameChangeRequests ->
+        listOf(deposits, refunds, dailyBills, paymentAccounts, nameChangeRequests)
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -708,6 +830,7 @@ class AdminViewModel(
             extraFoodEntries = b[0] as List<ExtraFoodEntry>,
             dailyBills = d[2] as List<DailyBill>,
             absenceRequests = b[1] as List<AbsenceRequest>,
+            nameChangeRequests = d[4] as List<NameChangeRequest>,
             billingCycles = b[2] as List<BillingCycle>,
             payments = b[3] as List<PaymentRecord>,
             notifications = b[4] as List<AppNotification>,
@@ -961,6 +1084,7 @@ class AdminViewModel(
         items: List<ExtraFoodDraftItem>,
         note: String?,
         submissionToken: String,
+        mealType: String = "breakfast",
         onDone: () -> Unit
     ) {
         val total = items.sumOf { it.totalPricePoisha }
@@ -973,6 +1097,7 @@ class AdminViewModel(
                 billDate = billDate,
                 items = items,
                 note = note,
+                mealType = mealType,
                 submissionToken = submissionToken
             )
         }
@@ -984,6 +1109,7 @@ class AdminViewModel(
         billDate: String,
         items: List<ExtraFoodDraftItem>,
         note: String?,
+        mealType: String = bill.normalizedMealType(),
         onDone: () -> Unit
     ) {
         launchAction(
@@ -995,7 +1121,8 @@ class AdminViewModel(
                 bill = bill,
                 billDate = billDate,
                 items = items,
-                note = note
+                note = note,
+                mealType = mealType
             )
         }
     }
@@ -1303,6 +1430,42 @@ class AdminViewModel(
         }
     }
 
+    fun updateAbsenceRequest(
+        existing: AbsenceRequest,
+        startDate: String,
+        endDate: String,
+        daysCount: Long,
+        absenceType: String,
+        mealsSkippedCount: Long,
+        reason: String?,
+        status: String,
+        settings: MessSettings,
+        customers: List<CustomerProfile>,
+        packages: List<MealPackage>,
+        onDone: () -> Unit
+    ) {
+        val cust = customers.firstOrNull { it.id == existing.customerId }
+        val pkgPrice = cust?.packagePricePoisha ?: 380000L
+        val mealsPerDay = cust?.effectiveMealsPerDay(packages) ?: 3
+        val fixedDed = cust?.absenceDeductionPerDayPoisha
+        launchAction("Absence updated for ${existing.customerName}", onDone) {
+            adminRepo.updateAbsenceRequestAdmin(
+                existing = existing,
+                startDate = startDate,
+                endDate = endDate,
+                daysCount = daysCount,
+                absenceType = absenceType,
+                mealsSkippedCount = mealsSkippedCount,
+                reason = reason,
+                status = status,
+                settings = settings,
+                customerPackagePricePoisha = pkgPrice,
+                mealsPerDay = mealsPerDay,
+                fixedAbsenceDeductionPerDayPoisha = fixedDed
+            )
+        }
+    }
+
     fun recordDirectPayment(
         customer: CustomerProfile,
         billingMonth: String,
@@ -1357,6 +1520,71 @@ class AdminViewModel(
         }
     }
 
+    fun addSecurityDeposit(
+        customer: CustomerProfile,
+        amountPoisha: Long,
+        paymentMethod: String,
+        senderOrAccount: String?,
+        paymentDate: String,
+        notes: String?,
+        onDone: () -> Unit = {}
+    ) {
+        launchAction(
+            "Added ${BillingCalculator.formatBdt(amountPoisha)} deposit for ${customer.fullName}",
+            onDone
+        ) {
+            adminRepo.addSecurityDepositAdmin(
+                customer = customer,
+                amountPoisha = amountPoisha,
+                paymentMethod = paymentMethod,
+                senderOrAccount = senderOrAccount,
+                paymentDate = paymentDate,
+                notes = notes
+            )
+        }
+    }
+
+    fun updatePayment(
+        payment: PaymentRecord,
+        amountPoisha: Long,
+        paymentDate: String,
+        billingMonth: String,
+        paymentMethod: String,
+        paymentType: String,
+        senderOrAccount: String?,
+        notes: String?,
+        status: String,
+        onDone: () -> Unit = {}
+    ) {
+        launchAction("Payment updated for ${payment.customerName}", onDone) {
+            adminRepo.updatePaymentAdmin(
+                payment = payment,
+                amountPoisha = amountPoisha,
+                paymentDate = paymentDate,
+                billingMonth = billingMonth,
+                paymentMethod = paymentMethod,
+                paymentType = paymentType,
+                senderOrAccount = senderOrAccount,
+                notes = notes,
+                status = status
+            )
+        }
+    }
+
+    fun reviewNameChangeRequest(
+        request: NameChangeRequest,
+        approve: Boolean,
+        rejectionReason: String? = null,
+        onDone: () -> Unit = {}
+    ) {
+        launchAction(
+            if (approve) "Name updated to ${request.requestedName}" else "Name change request rejected",
+            onDone
+        ) {
+            adminRepo.reviewNameChangeRequestAdmin(request, approve, rejectionReason)
+        }
+    }
+
     fun generateCustomerBill(customer: CustomerProfile, billingMonth: String) {
         launchAction("Bill refreshed for ${customer.fullName} ($billingMonth)") {
             adminRepo.generateOrUpdateBillAdmin(customer, billingMonth)
@@ -1398,10 +1626,36 @@ class AdminViewModel(
         address: String,
         phone: String,
         absenceMode: String,
-        defaultDaysInMonth: Long
+        defaultDaysInMonth: Long,
+        contactOwnerName: String = "",
+        selectedContactAdminUid: String = "",
+        selectedContactAdminName: String = "",
+        selectedContactAdminRole: String = "",
+        selectedContactAdminPhone: String = "",
+        onResult: (Result<String>) -> Unit = {}
     ) {
-        launchAction("Settings saved") {
-            adminRepo.updateSettingsAdmin(messName, address, phone, absenceMode, defaultDaysInMonth)
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = adminRepo.updateSettingsAdmin(
+                messName = messName,
+                address = address,
+                phone = phone,
+                absenceMode = absenceMode,
+                defaultDaysInMonth = defaultDaysInMonth,
+                contactOwnerName = contactOwnerName,
+                selectedContactAdminUid = selectedContactAdminUid,
+                selectedContactAdminName = selectedContactAdminName,
+                selectedContactAdminRole = selectedContactAdminRole,
+                selectedContactAdminPhone = selectedContactAdminPhone
+            )
+            _isBusy.value = false
+            res.onSuccess { summary ->
+                _actionMessage.value = summary
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Failed to save settings"
+            }
+            onResult(res)
         }
     }
 

@@ -91,6 +91,71 @@ import com.example.util.CustomerCodeUtils
 import com.example.util.MessLabels
 import com.example.util.tr
 
+enum class CustomerSortMode(val key: String) {
+    DEFAULT("default"),
+    NAME_ASC("name_asc"),
+    NAME_DESC("name_desc"),
+    RECENTLY_MODIFIED("recently_modified"),
+    RECENTLY_ADDED("recently_added"),
+    THIS_MONTH_ADDED("this_month_added")
+}
+
+internal fun sortAndFilterCustomersByMode(
+    customers: List<CustomerProfile>,
+    sortMode: CustomerSortMode,
+    referenceMonth: String,
+    hasPendingRequest: (CustomerProfile) -> Boolean
+): List<CustomerProfile> {
+    val base = if (sortMode == CustomerSortMode.THIS_MONTH_ADDED) {
+        customers.filter { cust ->
+            val joinMonth = cust.joiningDate.take(7)
+            val createdMonth = cust.createdAt?.let { ts ->
+                val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Dhaka"))
+                cal.timeInMillis = ts.toDate().time
+                String.format(Locale.US, "%04d-%02d", cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH) + 1)
+            }.orEmpty()
+            joinMonth == referenceMonth || createdMonth == referenceMonth
+        }
+    } else {
+        customers
+    }
+
+    return when (sortMode) {
+        CustomerSortMode.DEFAULT -> base.sortedWith(
+            compareBy<CustomerProfile> { cust ->
+                when {
+                    hasPendingRequest(cust) -> 0
+                    cust.normalizedStatus() == CustomerStatus.PENDING.key -> 0
+                    cust.normalizedStatus() == CustomerStatus.ACTIVE.key -> 1
+                    cust.normalizedStatus() == CustomerStatus.INACTIVE.key -> 2
+                    cust.normalizedStatus() == CustomerStatus.REJECTED.key -> 3
+                    else -> 4
+                }
+            }.thenByDescending { cust ->
+                if (hasPendingRequest(cust) || cust.normalizedStatus() == CustomerStatus.PENDING.key) {
+                    cust.updatedAt?.seconds ?: cust.createdAt?.seconds ?: 0L
+                } else 0L
+            }.thenBy { it.fullName.lowercase() }
+                .thenBy { it.id }
+        )
+        CustomerSortMode.NAME_ASC -> base.sortedWith(
+            compareBy<CustomerProfile> { it.fullName.lowercase() }.thenBy { it.id }
+        )
+        CustomerSortMode.NAME_DESC -> base.sortedWith(
+            compareByDescending<CustomerProfile> { it.fullName.lowercase() }.thenBy { it.id }
+        )
+        CustomerSortMode.RECENTLY_MODIFIED -> base.sortedWith(
+            compareByDescending<CustomerProfile> { maxOf(it.updatedAt?.seconds ?: 0L, it.createdAt?.seconds ?: 0L) }
+                .thenBy { it.fullName.lowercase() }
+        )
+        CustomerSortMode.RECENTLY_ADDED, CustomerSortMode.THIS_MONTH_ADDED -> base.sortedWith(
+            compareByDescending<CustomerProfile> { it.createdAt?.seconds ?: 0L }
+                .thenByDescending { it.joiningDate }
+                .thenBy { it.fullName.lowercase() }
+        )
+    }
+}
+
 @Composable
 fun AdminCustomersScreen(
     data: AdminDashboardData,
@@ -107,6 +172,10 @@ fun AdminCustomersScreen(
     var search by rememberSaveable { mutableStateOf("") }
     var statusFilter by rememberSaveable { mutableStateOf(CustomerStatus.FILTER_ALL) }
     var billingTypeFilter by rememberSaveable { mutableStateOf(BillingType.FILTER_ALL) }
+    var sortModeKey by rememberSaveable { mutableStateOf(CustomerSortMode.DEFAULT.key) }
+    val sortMode = remember(sortModeKey) {
+        CustomerSortMode.entries.firstOrNull { it.key == sortModeKey } ?: CustomerSortMode.DEFAULT
+    }
     var showCreateDialog by remember { mutableStateOf(false) }
     var rejectingDepositCustomer by remember { mutableStateOf<CustomerProfile?>(null) }
     var processingCustomerId by remember { mutableStateOf<String?>(null) }
@@ -170,31 +239,26 @@ fun AdminCustomersScreen(
             }
         }
     }
-    val filtered = remember(billingMatchedCustomers, statusFilter, data.securityDeposits, data.payments) {
-        billingMatchedCustomers
-            .filter { cust ->
-                statusFilter == CustomerStatus.FILTER_ALL || cust.normalizedStatus() == statusFilter
-            }
-            .sortedWith(
-                compareBy<CustomerProfile> { cust ->
-                    when {
-                        data.hasPendingDepositApproval(cust) -> 0
-                        cust.normalizedStatus() == CustomerStatus.PENDING.key -> 0
-                        cust.normalizedStatus() == CustomerStatus.ACTIVE.key -> 1
-                        cust.normalizedStatus() == CustomerStatus.INACTIVE.key -> 2
-                        cust.normalizedStatus() == CustomerStatus.REJECTED.key -> 3
-                        else -> 4
-                    }
-                }.thenByDescending { cust ->
-                    if (data.hasPendingDepositApproval(cust) || cust.normalizedStatus() == CustomerStatus.PENDING.key) {
-                        cust.updatedAt?.seconds ?: cust.createdAt?.seconds ?: 0L
-                    } else 0L
-                }.thenBy { it.fullName.lowercase() }
-                    .thenBy { it.id }
-            )
+    val filtered = remember(
+        billingMatchedCustomers,
+        statusFilter,
+        sortMode,
+        data.currentReferenceMonth,
+        data.securityDeposits,
+        data.payments
+    ) {
+        val statusFiltered = billingMatchedCustomers.filter { cust ->
+            statusFilter == CustomerStatus.FILTER_ALL || cust.normalizedStatus() == statusFilter
+        }
+        sortAndFilterCustomersByMode(
+            customers = statusFiltered,
+            sortMode = sortMode,
+            referenceMonth = data.currentReferenceMonth,
+            hasPendingRequest = { cust -> data.hasPendingDepositApproval(cust) }
+        )
     }
 
-    val filterKey = "$isAllTime|$activeMonth|$statusFilter|$billingTypeFilter"
+    val filterKey = "$isAllTime|$activeMonth|$statusFilter|$billingTypeFilter|$sortModeKey"
     var lastAppliedFilterKey by rememberSaveable { mutableStateOf(filterKey) }
     LaunchedEffect(filterKey) {
         if (lastAppliedFilterKey != filterKey) {
@@ -311,6 +375,31 @@ fun AdminCustomersScreen(
                             onClick = { billingTypeFilter = key },
                             label = { Text(label) },
                             modifier = Modifier.testTag("customer_billing_filter_$key")
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = tr("Sort by", "সাজান", isBangla),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val sortOptions = listOf(
+                        CustomerSortMode.DEFAULT to tr("Pending First", "অপেক্ষমান আগে", isBangla),
+                        CustomerSortMode.NAME_ASC to tr("Name (A–Z)", "নাম (A–Z)", isBangla),
+                        CustomerSortMode.NAME_DESC to tr("Name (Z–A)", "নাম (Z–A)", isBangla),
+                        CustomerSortMode.RECENTLY_MODIFIED to tr("Recently Modified", "সম্প্রতি পরিবর্তিত", isBangla),
+                        CustomerSortMode.RECENTLY_ADDED to tr("Recently Added", "সম্প্রতি যোগকৃত", isBangla),
+                        CustomerSortMode.THIS_MONTH_ADDED to tr("Added This Month", "এই মাসে যোগকৃত", isBangla)
+                    )
+                    items(sortOptions, key = { it.first.key }) { (mode, label) ->
+                        FilterChip(
+                            selected = sortMode == mode,
+                            onClick = { sortModeKey = mode.key },
+                            label = { Text(label) },
+                            modifier = Modifier.testTag("customer_sort_${mode.key}")
                         )
                     }
                 }
@@ -1363,123 +1452,67 @@ fun AdminMenuScreen(
     isBusy: Boolean,
     viewModel: AdminViewModel
 ) {
-    var tab by remember { mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<DailyMenuItem?>(null) }
     var creating by remember { mutableStateOf(false) }
-    var editingCatalogItem by remember { mutableStateOf<ExtraFoodItem?>(null) }
-    var creatingCatalogItem by remember { mutableStateOf(false) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        TabRow(selectedTabIndex = tab) {
-            Tab(
-                selected = tab == 0,
-                onClick = { tab = 0 },
-                text = { Text(tr("Daily Menu", "দৈনিক মেনু", isBangla), maxLines = 1) },
-                modifier = Modifier.testTag("menu_tab_daily")
-            )
-            Tab(
-                selected = tab == 1,
-                onClick = { tab = 1 },
-                text = { Text(tr("Extra Food Catalog", "খাবার তালিকা", isBangla), maxLines = 1) },
-                modifier = Modifier.testTag("menu_tab_extra_catalog")
-            )
+    Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = { creating = true },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.testTag("add_menu_item_fab")
+            ) {
+                Icon(
+                    Icons.Outlined.Add,
+                    contentDescription = tr("Add Menu Item", "মেনু আইটেম যোগ", isBangla)
+                )
+            }
         }
-
-        Scaffold(
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            floatingActionButton = {
-                FloatingActionButton(
-                    onClick = {
-                        if (tab == 0) creating = true else creatingCatalogItem = true
-                    },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.testTag(if (tab == 0) "add_menu_item_fab" else "add_extra_catalog_fab")
-                ) {
-                    Icon(
-                        Icons.Outlined.Add,
-                        contentDescription = if (tab == 0) {
-                            tr("Add Menu Item", "মেনু আইটেম যোগ", isBangla)
-                        } else {
-                            tr("Add Extra Food Item", "নতুন খাবার আইটেম", isBangla)
-                        }
+    ) { pad ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(pad)
+                .testTag("admin_menu_screen"),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            listOf("breakfast", "lunch", "dinner").forEach { meal ->
+                val list = data.menus.filter { it.mealType == meal }
+                item {
+                    Text(
+                        MessLabels.mealType(meal, isBangla),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
-            }
-        ) { pad ->
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(pad),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                if (tab == 0) {
-                    listOf("breakfast", "lunch", "dinner").forEach { meal ->
-                        val list = data.menus.filter { it.mealType == meal }
-                        item {
-                            Text(
-                                MessLabels.mealType(meal, isBangla),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        items(list, key = { it.id }) { m ->
-                            MessCard(onClick = { editing = m }) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column {
-                                        Text(if (isBangla) m.itemNameBn else m.itemName, style = MaterialTheme.typography.titleMedium)
-                                        Text(m.quantityLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    IconButton(onClick = { viewModel.deleteMenuItem(m.id) }) {
-                                        Icon(Icons.Outlined.Delete, contentDescription = "Delete", tint = SemanticDanger)
-                                    }
-                                }
+                items(list, key = { it.id }) { m ->
+                    MessCard(onClick = { editing = m }) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    if (isBangla) m.itemNameBn else m.itemName,
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    m.quantityLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                        }
-                    }
-                } else {
-                    if (data.extraFoodItems.isEmpty()) {
-                        item {
-                            EmptyStateCard(
-                                title = tr("No catalog items yet", "কোনো খাবারের তালিকা নেই", isBangla),
-                                subtitle = tr("Tap + to add predefined extra food items and prices.", "নির্ধারিত খাবার আইটেম যোগ করতে + ট্যাপ করুন।", isBangla)
-                            )
-                        }
-                    } else {
-                        items(data.extraFoodItems, key = { it.id }) { item ->
-                            MessCard(onClick = { editingCatalogItem = item }) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            if (isBangla) item.nameBn else item.name,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            MessLabels.mealType(item.category, isBangla),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            BillingCalculator.formatBdt(item.pricePoisha),
-                                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        StatusBadge(status = if (item.active) "active" else "inactive", isBangla = isBangla)
-                                    }
-                                }
+                            IconButton(onClick = { viewModel.deleteMenuItem(m.id) }) {
+                                Icon(
+                                    Icons.Outlined.Delete,
+                                    contentDescription = tr("Delete", "মুছুন", isBangla),
+                                    tint = SemanticDanger
+                                )
                             }
                         }
                     }
@@ -1520,58 +1553,6 @@ fun AdminMenuScreen(
                 ) { Text(tr("Save", "সংরক্ষণ", isBangla)) }
             },
             dismissButton = { TextButton(onClick = { creating = false; editing = null }) { Text(tr("Cancel", "বাতিল", isBangla)) } }
-        )
-    }
-
-    if (creatingCatalogItem || editingCatalogItem != null) {
-        val target = editingCatalogItem
-        var name by remember { mutableStateOf(target?.name ?: "") }
-        var nameBn by remember { mutableStateOf(target?.nameBn ?: "") }
-        var category by remember { mutableStateOf(target?.category ?: "all") }
-        var priceTaka by remember { mutableStateOf(target?.let { (it.pricePoisha / 100).toString() } ?: "20") }
-        var active by remember { mutableStateOf(target?.active ?: true) }
-        AlertDialog(
-            onDismissRequest = { creatingCatalogItem = false; editingCatalogItem = null },
-            title = { Text(if (target == null) tr("New Extra Item", "নতুন আইটেম", isBangla) else tr("Edit Extra Item", "আইটেম সম্পাদনা", isBangla)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name (EN)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = nameBn, onValueChange = { nameBn = it }, label = { Text("Name (BN)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(
-                        value = priceTaka,
-                        onValueChange = { input ->
-                            val filtered = input.filter { c -> c.isDigit() || c == '.' }
-                            if (filtered.count { it == '.' } <= 1) {
-                                priceTaka = filtered
-                            }
-                        },
-                        label = { Text("Unit Price (৳)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(listOf("breakfast", "lunch", "dinner", "all")) { cat ->
-                            FilterChip(selected = category == cat, onClick = { category = cat }, label = { Text(MessLabels.mealType(cat, isBangla)) })
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text(tr("Active", "সক্রিয়", isBangla))
-                        Switch(checked = active, onCheckedChange = { active = it })
-                    }
-                }
-            },
-            confirmButton = {
-                val poisha = BillingCalculator.takaToPoisha(priceTaka) ?: 0L
-                Button(
-                    onClick = {
-                        viewModel.saveExtraFoodItem(target?.id, name, nameBn, category, poisha, active) {
-                            creatingCatalogItem = false; editingCatalogItem = null
-                        }
-                    },
-                    enabled = !isBusy && name.isNotBlank() && poisha >= 100L
-                ) { Text(tr("Save", "সংরক্ষণ", isBangla)) }
-            },
-            dismissButton = { TextButton(onClick = { creatingCatalogItem = false; editingCatalogItem = null }) { Text(tr("Cancel", "বাতিল", isBangla)) } }
         )
     }
 }

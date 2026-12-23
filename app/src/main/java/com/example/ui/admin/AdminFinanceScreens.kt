@@ -1,7 +1,10 @@
 package com.example.ui.admin
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,8 +25,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
@@ -63,12 +68,20 @@ import com.example.data.model.AdminPromotionEligibilityResult
 import com.example.data.model.AdminPromotionValidator
 import com.example.data.model.BillingType
 import com.example.data.model.CustomerProfile
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Phone
+import androidx.compose.runtime.LaunchedEffect
 import com.example.data.model.PaymentAccountsConfig
+import com.example.data.model.PaymentRecord
 import com.example.ui.components.CustomerAvatar
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.IsoDatePickerField
 import com.example.ui.components.MessCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusBadge
+import com.example.ui.theme.DangerLight
 import com.example.ui.theme.EmeraldLight
 import com.example.ui.theme.InfoLight
 import com.example.ui.theme.SemanticDanger
@@ -76,11 +89,22 @@ import com.example.ui.theme.SemanticInfo
 import com.example.ui.theme.SemanticSuccess
 import com.example.ui.viewmodel.AdminDashboardData
 import com.example.ui.viewmodel.AdminViewModel
+import com.example.ui.viewmodel.ContactAdminOption
 import com.example.util.BillingCalculator
 import com.example.util.CustomerCodeUtils
 import com.example.util.MessLabels
 import com.example.util.PhoneUtils
 import com.example.util.tr
+
+private data class AbsenceCustomerSummary(
+    val customer: CustomerProfile,
+    val totalRequests: Int,
+    val pendingCount: Int,
+    val approvedCount: Int,
+    val approvedDays: Long,
+    val totalDeductionPoisha: Long,
+    val latestTimestampSec: Long
+)
 
 @Composable
 fun AdminAbsenceScreen(
@@ -93,22 +117,29 @@ fun AdminAbsenceScreen(
     onSelectAllTime: () -> Unit = viewModel::selectAllTime,
     listState: LazyListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
 ) {
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Customers, 1 = Absence Request List
     var search by rememberSaveable { mutableStateOf("") }
+    var statusFilter by rememberSaveable { mutableStateOf("all") } // all, approved, rejected, pending
+    var selectedCustomerId by rememberSaveable { mutableStateOf<String?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
+    var chosenCustomer by remember { mutableStateOf<CustomerProfile?>(null) }
+    var recordingAbsenceFor by remember { mutableStateOf<CustomerProfile?>(null) }
+    var editingAbsence by remember { mutableStateOf<com.example.data.model.AbsenceRequest?>(null) }
+
+    val customerListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val detailListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+
     val monthlyCustomers = remember(data.customers) {
         data.customers.filter { it.isMonthlyPackage() }
     }
-    var chosenCustomer by remember(monthlyCustomers) { mutableStateOf(monthlyCustomers.firstOrNull()) }
-    var recordingAbsenceFor by remember { mutableStateOf<CustomerProfile?>(null) }
-
     val activeMonth = data.activeSelectedMonth
     val isAllTime = data.isAllTimeSelected
     val selectedMonthLabel = remember(activeMonth, isBangla) {
         BillingCalculator.formatMonthLabel(activeMonth, isBangla)
     }
 
-    val periodAbsences = remember(data.absenceRequests, data.customers, isAllTime, activeMonth, search) {
-        val scoped = if (isAllTime) {
+    val scopedAbsences = remember(data.absenceRequests, isAllTime, activeMonth) {
+        if (isAllTime) {
             data.absenceRequests
         } else {
             data.absenceRequests.filter { req ->
@@ -117,10 +148,49 @@ fun AdminAbsenceScreen(
                     req.endDate.take(7) == activeMonth
             }
         }
+    }
+
+    val customerSummaries = remember(data.customers, scopedAbsences, search) {
+        val absencesByCustomer = scopedAbsences.groupBy { it.customerId.ifBlank { it.userId } }
+        val eligibleCustomers = data.customers.filter { cust ->
+            cust.isMonthlyPackage() || absencesByCustomer.containsKey(cust.id)
+        }
+        eligibleCustomers
+            .filter { cust ->
+                search.isBlank() || CustomerCodeUtils.matchesCustomerSearch(
+                    query = search,
+                    name = cust.fullName,
+                    phone = cust.phone,
+                    email = cust.email,
+                    customerCode = cust.customerCode
+                )
+            }
+            .map { cust ->
+                val reqs = absencesByCustomer[cust.id].orEmpty()
+                val approved = reqs.filter { it.status.equals("approved", ignoreCase = true) }
+                AbsenceCustomerSummary(
+                    customer = cust,
+                    totalRequests = reqs.size,
+                    pendingCount = reqs.count { it.status.equals("pending", ignoreCase = true) },
+                    approvedCount = approved.size,
+                    approvedDays = approved.sumOf { it.daysCount },
+                    totalDeductionPoisha = approved.sumOf { it.deductionPoisha },
+                    latestTimestampSec = reqs.maxOfOrNull { it.createdAt?.seconds ?: 0L } ?: 0L
+                )
+            }
+            .sortedWith(
+                compareByDescending<AbsenceCustomerSummary> { it.pendingCount > 0 }
+                    .thenByDescending { it.latestTimestampSec }
+                    .thenByDescending { it.totalRequests }
+                    .thenBy { it.customer.fullName.lowercase() }
+            )
+    }
+
+    val filteredAbsences = remember(scopedAbsences, data.customers, search, statusFilter) {
         val searched = if (search.isBlank()) {
-            scoped
+            scopedAbsences
         } else {
-            scoped.filter { req ->
+            scopedAbsences.filter { req ->
                 val linked = data.customerById(req.customerId.ifBlank { req.userId })
                 CustomerCodeUtils.matchesCustomerSearch(
                     query = search,
@@ -131,7 +201,12 @@ fun AdminAbsenceScreen(
                 )
             }
         }
-        searched.sortedWith(
+        val statusFiltered = if (statusFilter == "all") {
+            searched
+        } else {
+            searched.filter { it.status.equals(statusFilter, ignoreCase = true) }
+        }
+        statusFiltered.sortedWith(
             compareBy<com.example.data.model.AbsenceRequest> { req ->
                 when (req.status.lowercase()) {
                     "pending" -> 0
@@ -147,8 +222,8 @@ fun AdminAbsenceScreen(
         )
     }
 
-    val approvedPeriodAbsences = remember(periodAbsences) {
-        periodAbsences.filter { it.status == "approved" }
+    val approvedPeriodAbsences = remember(scopedAbsences) {
+        scopedAbsences.filter { it.status.equals("approved", ignoreCase = true) }
     }
     val totalApprovedDeductionPoisha = remember(approvedPeriodAbsences) {
         approvedPeriodAbsences.sumOf { it.deductionPoisha }
@@ -157,168 +232,377 @@ fun AdminAbsenceScreen(
         approvedPeriodAbsences.sumOf { it.daysCount }
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        floatingActionButton = {
-            if (monthlyCustomers.isNotEmpty()) {
-                FloatingActionButton(
-                    onClick = {
-                        chosenCustomer = monthlyCustomers.firstOrNull()
-                        showAddDialog = true
-                    },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.testTag("admin_add_absence_fab")
-                ) {
-                    Icon(Icons.Outlined.Add, contentDescription = tr("Record Absence", "ছুটি যোগ করুন", isBangla))
+    val selectedCustomer = remember(selectedCustomerId, data.customers) {
+        selectedCustomerId?.let { id -> data.customers.firstOrNull { it.id == id } }
+    }
+
+    if (selectedCustomer != null) {
+        BackHandler { selectedCustomerId = null }
+        val custAbsences = remember(scopedAbsences, selectedCustomer.id) {
+            scopedAbsences
+                .filter { (it.customerId.ifBlank { it.userId }) == selectedCustomer.id }
+                .sortedWith(
+                    compareBy<com.example.data.model.AbsenceRequest> { req ->
+                        when (req.status.lowercase()) {
+                            "pending" -> 0
+                            "approved" -> 1
+                            "rejected" -> 2
+                            else -> 3
+                        }
+                    }.thenByDescending { it.createdAt?.seconds ?: 0L }
+                        .thenByDescending { it.startDate }
+                )
+        }
+        val custApproved = remember(custAbsences) { custAbsences.filter { it.status.equals("approved", ignoreCase = true) } }
+        val custDays = remember(custApproved) { custApproved.sumOf { it.daysCount } }
+        val custDeduction = remember(custApproved) { custApproved.sumOf { it.deductionPoisha } }
+
+        Scaffold(
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            floatingActionButton = {
+                if (selectedCustomer.status != "closed") {
+                    FloatingActionButton(
+                        onClick = { recordingAbsenceFor = selectedCustomer },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.testTag("absence_customer_detail_add_fab")
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = tr("Record Absence", "ছুটি যোগ করুন", isBangla))
+                    }
+                }
+            }
+        ) { pad ->
+            LazyColumn(
+                state = detailListState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(pad)
+                    .testTag("absence_customer_detail_list"),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        IconButton(
+                            onClick = { selectedCustomerId = null },
+                            modifier = Modifier.testTag("absence_customer_detail_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = tr("Back", "পেছনে যান", isBangla)
+                            )
+                        }
+                        CustomerAvatar(
+                            name = selectedCustomer.fullName,
+                            imageUrl = selectedCustomer.profileImageUrl,
+                            size = 44.dp
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = selectedCustomer.fullName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = selectedCustomer.phone.ifBlank { tr("No phone", "ফোন নেই", isBangla) },
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        selectedCustomer.displayCustomerCode()?.let { code ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Text(
+                                    text = code,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    SharedAccountingPeriodSelector(
+                        data = data,
+                        isBangla = isBangla,
+                        onSelectMonth = onSelectMonth,
+                        onReturnToCurrentMonth = onReturnToCurrentMonth,
+                        selectorTestTag = "absence_customer_detail_month_selector",
+                        allTimeTitle = tr("Show All Absences", "সকল ছুটির আবেদন", isBangla),
+                        allTimeSubtitle = tr("Showing all absence requests for ${selectedCustomer.fullName}", "${selectedCustomer.fullName}-এর সকল ছুটির আবেদন", isBangla),
+                        monthSubtitle = tr("Showing $selectedMonthLabel absences for ${selectedCustomer.fullName}", "$selectedMonthLabel-এ ${selectedCustomer.fullName}-এর ছুটি", isBangla),
+                        showInlineAllTimeButton = false,
+                        includeAllTimeFirst = true,
+                        onSelectAllTime = onSelectAllTime,
+                        allTimeLabel = tr("Show All", "সকল", isBangla)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    AbsenceDeductionSummaryCard(
+                        title = tr("Approved Absence Deduction Summary", "অনুমোদিত ছুটির কর্তনের সারসংক্ষেপ", isBangla),
+                        periodLabel = if (isAllTime) tr("Show All Total", "সকল মোট", isBangla) else selectedMonthLabel,
+                        approvedCount = custApproved.size,
+                        approvedDays = custDays,
+                        totalDeductionPoisha = custDeduction,
+                        isBangla = isBangla
+                    )
+                }
+
+                if (custAbsences.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            title = tr("No absence requests", "কোনো ছুটির আবেদন নেই", isBangla),
+                            subtitle = tr("Tap + to record an absence for ${selectedCustomer.fullName}.", "${selectedCustomer.fullName}-এর ছুটি যোগ করতে + ট্যাপ করুন।", isBangla)
+                        )
+                    }
+                } else {
+                    items(custAbsences, key = { it.id }) { req ->
+                        AdminAbsenceRequestCard(
+                            req = req,
+                            linkedCustomer = selectedCustomer,
+                            isBangla = isBangla,
+                            isBusy = isBusy,
+                            onApprove = { viewModel.reviewAbsenceRequest(req, true, data.settings, data.customers, data.packages) },
+                            onReject = { viewModel.reviewAbsenceRequest(req, false, data.settings, data.customers, data.packages) },
+                            onEdit = { editingAbsence = req }
+                        )
+                    }
                 }
             }
         }
-    ) { pad ->
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize().padding(pad).testTag("absences_lazy_column"),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item {
-                SharedAccountingPeriodSelector(
-                    data = data,
-                    isBangla = isBangla,
-                    onSelectMonth = onSelectMonth,
-                    onReturnToCurrentMonth = onReturnToCurrentMonth,
-                    selectorTestTag = "admin_absences_month_selector",
-                    allTimeTitle = tr("Show All Absences", "সকল ছুটির আবেদন", isBangla),
-                    allTimeSubtitle = tr("Showing all absence requests across all time", "সর্বকালের সকল ছুটির আবেদন", isBangla),
-                    monthSubtitle = tr("Showing absence requests for $selectedMonthLabel", "$selectedMonthLabel-এর ছুটির আবেদন", isBangla),
-                    showInlineAllTimeButton = false,
-                    includeAllTimeFirst = true,
-                    onSelectAllTime = onSelectAllTime,
-                    allTimeLabel = tr("Show All", "সকল", isBangla)
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                    placeholder = { Text(tr("Search by name, phone, or User ID...", "নাম, ফোন বা ইউজার আইডি দিয়ে খুঁজুন...", isBangla)) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("absences_search_input")
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                MessCard(
-                    containerColor = EmeraldLight.copy(alpha = 0.35f),
-                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
-                    modifier = Modifier.testTag("admin_absences_summary_card")
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = tr("Approved Absence Deduction Summary", "অনুমোদিত ছুটির কর্তনের সারসংক্ষেপ", isBangla),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = if (isAllTime) tr("Show All Total", "সকল মোট", isBangla) else selectedMonthLabel,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        StatusBadge(status = "approved", isBangla = isBangla)
-                    }
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+    } else {
+        Column(modifier = Modifier.fillMaxSize()) {
+            TabRow(selectedTabIndex = selectedTab) {
+                Tab(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    text = {
                         Text(
-                            text = "${tr("Approved Absences", "অনুমোদিত ছুটি", isBangla)}: ${approvedPeriodAbsences.size} (${totalApprovedDays}d)",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold
+                            tr("Customers", "গ্রাহকবৃন্দ", isBangla),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                    },
+                    modifier = Modifier.testTag("absence_tab_customers")
+                )
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    text = {
                         Text(
-                            text = "${tr("Total Deduction", "মোট কর্তন", isBangla)}: -${BillingCalculator.formatBdt(totalApprovedDeductionPoisha)}",
-                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                            fontWeight = FontWeight.Bold,
-                            color = SemanticSuccess
+                            tr("Absence Request List", "ছুটির আবেদনের তালিকা", isBangla),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    }
-                }
+                    },
+                    modifier = Modifier.testTag("absence_tab_requests")
+                )
             }
 
-            if (periodAbsences.isEmpty()) {
-                item {
-                    EmptyStateCard(
-                        title = tr("No absence requests in this period", "এই সময়ে কোনো ছুটির আবেদন নেই", isBangla),
-                        subtitle = tr("Customer absence requests for this period will appear here.", "এই সময়ের সদস্যদের ছুটির আবেদন এখানে দেখাবে।", isBangla)
-                    )
-                }
-            } else {
-                items(periodAbsences, key = { it.id }) { req ->
-                    val linkedCustomer = data.customerById(req.customerId ?: req.userId)
-                    MessCard {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+            Scaffold(
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                floatingActionButton = {
+                    if (monthlyCustomers.isNotEmpty()) {
+                        FloatingActionButton(
+                            onClick = {
+                                chosenCustomer = monthlyCustomers.firstOrNull()
+                                showAddDialog = true
+                            },
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.testTag("admin_add_absence_fab")
                         ) {
-                            CustomerAvatar(
-                                name = req.customerName,
-                                imageUrl = linkedCustomer?.profileImageUrl,
-                                size = 42.dp
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                val absCode = linkedCustomer?.displayCustomerCode()
-                                Text(
-                                    text = if (absCode != null) "${req.customerName}  $absCode" else req.customerName,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
+                            Icon(Icons.Outlined.Add, contentDescription = tr("Record Absence", "ছুটি যোগ করুন", isBangla))
+                        }
+                    }
+                }
+            ) { pad ->
+                LazyColumn(
+                    state = if (selectedTab == 0) customerListState else listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(pad)
+                        .testTag(if (selectedTab == 0) "absences_customers_list" else "absences_lazy_column"),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        SharedAccountingPeriodSelector(
+                            data = data,
+                            isBangla = isBangla,
+                            onSelectMonth = onSelectMonth,
+                            onReturnToCurrentMonth = onReturnToCurrentMonth,
+                            selectorTestTag = "admin_absences_month_selector",
+                            allTimeTitle = tr("Show All Absences", "সকল ছুটির আবেদন", isBangla),
+                            allTimeSubtitle = tr("Showing all absence requests across all time", "সর্বকালের সকল ছুটির আবেদন", isBangla),
+                            monthSubtitle = tr("Showing absence requests for $selectedMonthLabel", "$selectedMonthLabel-এর ছুটির আবেদন", isBangla),
+                            showInlineAllTimeButton = false,
+                            includeAllTimeFirst = true,
+                            onSelectAllTime = onSelectAllTime,
+                            allTimeLabel = tr("Show All", "সকল", isBangla)
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = search,
+                            onValueChange = { search = it },
+                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                            placeholder = {
+                                Text(tr("Search by name, phone, or User ID...", "নাম, ফোন বা ইউজার আইডি দিয়ে খুঁজুন...", isBangla))
+                            },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("absences_search_input")
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        AbsenceDeductionSummaryCard(
+                            title = tr("Approved Absence Deduction Summary", "অনুমোদিত ছুটির কর্তনের সারসংক্ষেপ", isBangla),
+                            periodLabel = if (isAllTime) tr("Show All Total", "সকল মোট", isBangla) else selectedMonthLabel,
+                            approvedCount = approvedPeriodAbsences.size,
+                            approvedDays = totalApprovedDays,
+                            totalDeductionPoisha = totalApprovedDeductionPoisha,
+                            isBangla = isBangla
+                        )
+                    }
+
+                    if (selectedTab == 0) {
+                        if (customerSummaries.isEmpty()) {
+                            item {
+                                EmptyStateCard(
+                                    title = tr("No matching customers", "কোনো গ্রাহক পাওয়া যায়নি", isBangla),
+                                    subtitle = tr("Try adjusting your search query.", "অন্য নাম, ফোন বা ইউজার আইডি দিয়ে খুঁজুন।", isBangla)
                                 )
-                                Text(
-                                    "${BillingCalculator.formatDisplayDate(req.startDate)} → ${BillingCalculator.formatDisplayDate(req.endDate)} (${req.daysCount}d • ${req.mealsSkippedCount} meals)",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (!req.reason.isNullOrBlank()) {
-                                    Text(req.reason, style = MaterialTheme.typography.bodySmall)
-                                }
                             }
-                            Column(horizontalAlignment = Alignment.End) {
-                                if (req.deductionPoisha > 0L) {
-                                    Text(
-                                        "-${BillingCalculator.formatBdt(req.deductionPoisha)}",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                                        fontWeight = FontWeight.Bold,
-                                        color = SemanticSuccess
-                                    )
+                        } else {
+                            items(customerSummaries, key = { it.customer.id }) { summary ->
+                                val cust = summary.customer
+                                MessCard(
+                                    onClick = { selectedCustomerId = cust.id },
+                                    modifier = Modifier.testTag("absence_customer_card_${cust.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        CustomerAvatar(
+                                            name = cust.fullName,
+                                            imageUrl = cust.profileImageUrl,
+                                            size = 44.dp
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = cust.fullName,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                cust.displayCustomerCode()?.let { code ->
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                                    ) {
+                                                        Text(
+                                                            text = code,
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Text(
+                                                text = tr(
+                                                    "${summary.totalRequests} requests • ${summary.approvedDays}d approved",
+                                                    "${summary.totalRequests}টি আবেদন • ${summary.approvedDays} দিন অনুমোদিত",
+                                                    isBangla
+                                                ),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                text = if (summary.totalDeductionPoisha > 0L) "-${BillingCalculator.formatBdt(summary.totalDeductionPoisha)}" else "৳0",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (summary.totalDeductionPoisha > 0L) SemanticSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (summary.pendingCount > 0) {
+                                                StatusBadge(status = "pending", isBangla = isBangla)
+                                            } else {
+                                                Text(
+                                                    text = tr("${summary.approvedCount} Approved", "${summary.approvedCount}টি অনুমোদিত", isBangla),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
-                                StatusBadge(status = req.status, isBangla = isBangla)
                             }
                         }
-                        if (req.status == "pending") {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    } else {
+                        item {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                OutlinedButton(
-                                    onClick = { viewModel.reviewAbsenceRequest(req, false, data.settings, data.customers, data.packages) },
-                                    enabled = !isBusy,
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
-                                    modifier = Modifier.weight(1f)
-                                ) { Text(tr("Reject", "বাতিল", isBangla)) }
-                                Button(
-                                    onClick = { viewModel.reviewAbsenceRequest(req, true, data.settings, data.customers, data.packages) },
-                                    enabled = !isBusy,
-                                    modifier = Modifier.weight(1f)
-                                ) { Text(tr("Approve", "অনুমোদন", isBangla)) }
+                                items(
+                                    listOf(
+                                        "all" to tr("All", "সব", isBangla),
+                                        "approved" to tr("Approved", "অনুমোদিত", isBangla),
+                                        "rejected" to tr("Rejected", "বাতিল", isBangla),
+                                        "pending" to tr("Pending", "অপেক্ষমাণ", isBangla)
+                                    )
+                                ) { (key, label) ->
+                                    FilterChip(
+                                        selected = statusFilter == key,
+                                        onClick = { statusFilter = key },
+                                        label = { Text(label, maxLines = 1) },
+                                        modifier = Modifier.testTag("absence_status_filter_$key")
+                                    )
+                                }
+                            }
+                        }
+                        if (filteredAbsences.isEmpty()) {
+                            item {
+                                EmptyStateCard(
+                                    title = tr("No absence requests in this period", "এই সময়ে কোনো ছুটির আবেদন নেই", isBangla),
+                                    subtitle = tr("Try changing the status filter or search query.", "অবস্থা ফিল্টার বা সার্চ পরিবর্তন করে দেখুন।", isBangla)
+                                )
+                            }
+                        } else {
+                            items(filteredAbsences, key = { it.id }) { req ->
+                                val linkedCustomer = data.customerById(req.customerId.ifBlank { req.userId })
+                                AdminAbsenceRequestCard(
+                                    req = req,
+                                    linkedCustomer = linkedCustomer,
+                                    isBangla = isBangla,
+                                    isBusy = isBusy,
+                                    onApprove = { viewModel.reviewAbsenceRequest(req, true, data.settings, data.customers, data.packages) },
+                                    onReject = { viewModel.reviewAbsenceRequest(req, false, data.settings, data.customers, data.packages) },
+                                    onEdit = { editingAbsence = req }
+                                )
                             }
                         }
                     }
@@ -381,6 +665,226 @@ fun AdminAbsenceScreen(
                 }
             }
         )
+    }
+
+    if (editingAbsence != null) {
+        val req = editingAbsence!!
+        val targetCust = data.customerById(req.customerId.ifBlank { req.userId }) ?: CustomerProfile(
+            id = req.customerId.ifBlank { req.userId },
+            userId = req.userId,
+            fullName = req.customerName
+        )
+        AdminEditAbsenceDialog(
+            customer = targetCust,
+            existing = req,
+            isBangla = isBangla,
+            isBusy = isBusy,
+            onDismiss = { editingAbsence = null },
+            onSave = { startDate, endDate, daysCount, absenceType, mealsSkipped, reason, status ->
+                viewModel.updateAbsenceRequest(
+                    existing = req,
+                    startDate = startDate,
+                    endDate = endDate,
+                    daysCount = daysCount,
+                    absenceType = absenceType,
+                    mealsSkippedCount = mealsSkipped,
+                    reason = reason,
+                    status = status,
+                    settings = data.settings,
+                    customers = data.customers,
+                    packages = data.packages
+                ) {
+                    editingAbsence = null
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AbsenceDeductionSummaryCard(
+    title: String,
+    periodLabel: String,
+    approvedCount: Int,
+    approvedDays: Long,
+    totalDeductionPoisha: Long,
+    isBangla: Boolean
+) {
+    MessCard(
+        containerColor = EmeraldLight.copy(alpha = 0.35f),
+        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_absences_summary_card")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = periodLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            StatusBadge(status = "approved", isBangla = isBangla)
+        }
+        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.Start
+            ) {
+                Text(
+                    text = tr("Approved Absences", "অনুমোদিত ছুটি", isBangla),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "$approvedCount (${approvedDays}d)",
+                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("absence_summary_approved_value")
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.End
+            ) {
+                Text(
+                    text = tr("Total Deduction", "মোট কর্তন", isBangla),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "-${BillingCalculator.formatBdt(totalDeductionPoisha)}",
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    color = SemanticSuccess,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("absence_summary_total_deduction")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminAbsenceRequestCard(
+    req: com.example.data.model.AbsenceRequest,
+    linkedCustomer: CustomerProfile?,
+    isBangla: Boolean,
+    isBusy: Boolean,
+    onApprove: () -> Unit,
+    onReject: () -> Unit,
+    onEdit: () -> Unit
+) {
+    MessCard(modifier = Modifier.testTag("absence_request_card_${req.id}")) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CustomerAvatar(
+                name = req.customerName,
+                imageUrl = linkedCustomer?.profileImageUrl,
+                size = 42.dp
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                val absCode = linkedCustomer?.displayCustomerCode()
+                Text(
+                    text = if (absCode != null) "${req.customerName}  $absCode" else req.customerName,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${BillingCalculator.formatDisplayDate(req.startDate)} → ${BillingCalculator.formatDisplayDate(req.endDate)} (${req.daysCount}d • ${req.mealsSkippedCount} meals)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!req.reason.isNullOrBlank()) {
+                    Text(
+                        text = req.reason,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            IconButton(
+                onClick = onEdit,
+                enabled = !isBusy,
+                modifier = Modifier.testTag("edit_absence_button_${req.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Edit,
+                    contentDescription = tr("Edit Absence", "ছুটি সম্পাদনা", isBangla),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StatusBadge(status = req.status, isBangla = isBangla)
+            if (req.deductionPoisha > 0L) {
+                Text(
+                    text = "-${BillingCalculator.formatBdt(req.deductionPoisha)}",
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    color = SemanticSuccess,
+                    maxLines = 1
+                )
+            }
+        }
+        if (req.status == "pending") {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onReject,
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                    modifier = Modifier.weight(1f)
+                ) { Text(tr("Reject", "বাতিল", isBangla)) }
+                Button(
+                    onClick = onApprove,
+                    enabled = !isBusy,
+                    modifier = Modifier.weight(1f)
+                ) { Text(tr("Approve", "অনুমোদন", isBangla)) }
+            }
+        }
     }
 }
 
@@ -698,6 +1202,7 @@ fun AdminPaymentsScreen(
 ) {
     var search by rememberSaveable { mutableStateOf("") }
     var showRecordDialog by remember { mutableStateOf(false) }
+    var editingPayment by remember { mutableStateOf<PaymentRecord?>(null) }
     val activeMonth = data.activeSelectedMonth
     val isAllTime = data.isAllTimeSelected
     val selectedMonthLabel = remember(activeMonth, isBangla) {
@@ -849,15 +1354,28 @@ fun AdminPaymentsScreen(
                                     Text(p.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(
-                                    BillingCalculator.formatBdt(p.amountPoisha),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isDeposit) SemanticInfo else SemanticSuccess
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                StatusBadge(status = p.status, isBangla = isBangla)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        BillingCalculator.formatBdt(p.amountPoisha),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isDeposit) SemanticInfo else SemanticSuccess
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    StatusBadge(status = p.status, isBangla = isBangla)
+                                }
+                                IconButton(
+                                    onClick = { editingPayment = p },
+                                    enabled = !isBusy,
+                                    modifier = Modifier.testTag("edit_payment_${p.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Edit,
+                                        contentDescription = tr("Edit Payment", "পেমেন্ট সম্পাদনা", isBangla),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                         if (p.status == "pending") {
@@ -908,6 +1426,228 @@ fun AdminPaymentsScreen(
             }
         )
     }
+
+    editingPayment?.let { target ->
+        AdminEditPaymentDialog(
+            payment = target,
+            isBangla = isBangla,
+            isBusy = isBusy,
+            onDismiss = { editingPayment = null },
+            onSave = { amountPoisha, paymentDate, billingMonth, method, type, senderVal, notes, status ->
+                viewModel.updatePayment(
+                    payment = target,
+                    amountPoisha = amountPoisha,
+                    paymentDate = paymentDate,
+                    billingMonth = billingMonth,
+                    paymentMethod = method,
+                    paymentType = type,
+                    senderOrAccount = senderVal,
+                    notes = notes,
+                    status = status
+                ) {
+                    editingPayment = null
+                }
+            }
+        )
+    }
+}
+
+@Composable
+fun AdminEditPaymentDialog(
+    payment: PaymentRecord,
+    isBangla: Boolean,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (
+        amountPoisha: Long,
+        paymentDate: String,
+        billingMonth: String,
+        paymentMethod: String,
+        paymentType: String,
+        senderOrAccount: String?,
+        notes: String?,
+        status: String
+    ) -> Unit
+) {
+    var amountStr by remember(payment.id) {
+        mutableStateOf(
+            if (payment.amountPoisha % 100L == 0L) (payment.amountPoisha / 100L).toString()
+            else String.format(java.util.Locale.US, "%.2f", payment.amountPoisha / 100.0)
+        )
+    }
+    var paymentDate by remember(payment.id) { mutableStateOf(payment.paymentDate.ifBlank { BillingCalculator.todayDate() }) }
+    var paymentMethod by remember(payment.id) { mutableStateOf(payment.paymentMethod.ifBlank { "cash" }.lowercase()) }
+    var paymentType by remember(payment.id) { mutableStateOf(payment.paymentType.ifBlank { "partial" }.lowercase()) }
+    var senderOrAccount by remember(payment.id) {
+        mutableStateOf(
+            payment.senderNumber?.takeIf { it.isNotBlank() }
+                ?: payment.senderAccount?.takeIf { it.isNotBlank() }
+                ?: payment.transactionRef.orEmpty()
+        )
+    }
+    var notes by remember(payment.id) { mutableStateOf(payment.notes.orEmpty()) }
+    var status by remember(payment.id) { mutableStateOf(payment.status.ifBlank { "verified" }.lowercase()) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isBusy) onDismiss() },
+        modifier = Modifier.testTag("admin_edit_payment_dialog"),
+        title = { Text(tr("Edit Payment Record", "পেমেন্ট রেকর্ড সম্পাদনা", isBangla)) },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 440.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    Text(
+                        text = payment.customerName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = amountStr,
+                        onValueChange = {
+                            amountStr = it.filter { c -> c.isDigit() || c == '.' }
+                            errorMsg = null
+                        },
+                        label = { Text(tr("Amount (BDT)", "পরিমাণ (টাকা)", isBangla)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_payment_amount_input")
+                    )
+                }
+                item {
+                    IsoDatePickerField(
+                        value = paymentDate,
+                        onDateSelected = { paymentDate = it },
+                        label = tr("Payment Date", "পেমেন্টের তারিখ", isBangla),
+                        enabled = !isBusy,
+                        isBangla = isBangla,
+                        testTagPrefix = "edit_payment_date"
+                    )
+                }
+                item {
+                    Text(tr("Payment Type", "পেমেন্টের ধরন", isBangla), style = MaterialTheme.typography.labelLarge)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val types = listOf("advance", "partial", "full", "security_deposit")
+                        items(types) { t ->
+                            FilterChip(
+                                selected = paymentType == t,
+                                onClick = { paymentType = t },
+                                label = { Text(MessLabels.paymentType(t, isBangla)) }
+                            )
+                        }
+                    }
+                }
+                item {
+                    Text(tr("Payment Method", "পেমেন্ট মাধ্যম", isBangla), style = MaterialTheme.typography.labelLarge)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val methods = listOf("cash", "bkash", "nagad", "rocket", "bank_transfer")
+                        items(methods) { m ->
+                            FilterChip(
+                                selected = paymentMethod == m,
+                                onClick = { paymentMethod = m },
+                                label = { Text(MessLabels.paymentMethod(m, isBangla)) }
+                            )
+                        }
+                    }
+                }
+                if (paymentMethod != "cash") {
+                    item {
+                        val isBank = paymentMethod == "bank_transfer"
+                        OutlinedTextField(
+                            value = senderOrAccount,
+                            onValueChange = { senderOrAccount = it },
+                            label = {
+                                Text(
+                                    if (isBank) tr("Sender Account", "প্রেরকের অ্যাকাউন্ট", isBangla)
+                                    else tr("Sender Number", "প্রেরকের নম্বর", isBangla)
+                                )
+                            },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("edit_payment_sender_input")
+                        )
+                    }
+                }
+                item {
+                    Text(tr("Status", "অবস্থা", isBangla), style = MaterialTheme.typography.labelLarge)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val statuses = listOf("pending", "verified", "rejected")
+                        items(statuses) { s ->
+                            FilterChip(
+                                selected = status == s,
+                                onClick = { status = s },
+                                label = { Text(MessLabels.status(s, isBangla)) }
+                            )
+                        }
+                    }
+                }
+                item {
+                    OutlinedTextField(
+                        value = notes,
+                        onValueChange = { notes = it },
+                        label = { Text(tr("Notes (Optional)", "নোট (ঐচ্ছিক)", isBangla)) },
+                        maxLines = 3,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_payment_notes_input")
+                    )
+                }
+                if (errorMsg != null) {
+                    item {
+                        Text(
+                            text = errorMsg!!,
+                            color = SemanticDanger,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val poisha = BillingCalculator.takaToPoisha(amountStr)
+                    if (poisha == null || poisha <= 0L) {
+                        errorMsg = tr("Enter a valid positive amount.", "সঠিক পরিমাণ লিখুন।", isBangla)
+                        return@Button
+                    }
+                    if (!BillingCalculator.isValidIsoDate(paymentDate)) {
+                        errorMsg = tr("Select a valid payment date.", "সঠিক তারিখ নির্বাচন করুন।", isBangla)
+                        return@Button
+                    }
+                    val cleanedSender = if (paymentMethod == "cash") null else senderOrAccount.trim().ifBlank { null }
+                    onSave(
+                        poisha,
+                        paymentDate,
+                        paymentDate.take(7),
+                        paymentMethod,
+                        paymentType,
+                        cleanedSender,
+                        notes.trim().ifBlank { null },
+                        status
+                    )
+                },
+                enabled = !isBusy,
+                modifier = Modifier.testTag("edit_payment_save_button")
+            ) {
+                Text(tr("Save Changes", "সংরক্ষণ করুন", isBangla))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isBusy) {
+                Text(tr("Cancel", "বাতিল", isBangla))
+            }
+        }
+    )
 }
 
 @Composable
@@ -1117,11 +1857,42 @@ fun AdminSettingsScreen(
     onSwitchToMemberPreview: () -> Unit,
     onSignOut: () -> Unit
 ) {
-    var messName by remember(data.settings.messName) { mutableStateOf(data.settings.messName) }
-    var address by remember(data.settings.address) { mutableStateOf(data.settings.address) }
-    var phone by remember(data.settings.phone) { mutableStateOf(data.settings.phone) }
-    var absenceMode by remember(data.settings.absenceMode) { mutableStateOf(data.settings.absenceMode) }
-    var daysStr by remember(data.settings.defaultDaysInMonth) { mutableStateOf(data.settings.defaultDaysInMonth.toString()) }
+    var messName by remember { mutableStateOf(data.settings.messName) }
+    var address by remember { mutableStateOf(data.settings.address) }
+    var absenceMode by remember { mutableStateOf(data.settings.absenceMode) }
+    var daysStr by remember { mutableStateOf(data.settings.defaultDaysInMonth.toString()) }
+
+    val contactAdmins = remember(data.users, data.authorizedAdmins, data.customers, data.userAccount, data.isRootOwner, data.settings) {
+        data.selectableContactAdmins()
+    }
+    var selectedAdminUid by remember {
+        mutableStateOf(
+            data.settings.selectedContactAdminUid.ifBlank {
+                contactAdmins.firstOrNull()?.uid.orEmpty()
+            }
+        )
+    }
+
+    var isDirty by remember { mutableStateOf(false) }
+    var saveStatusMessage by remember { mutableStateOf<String?>(null) }
+    var saveIsError by remember { mutableStateOf(false) }
+
+    val settingsVersion = data.settings.updatedAt?.seconds ?: -1L
+    LaunchedEffect(settingsVersion, data.settings.messName, data.settings.selectedContactAdminUid) {
+        if (!isDirty) {
+            messName = data.settings.messName
+            address = data.settings.address
+            absenceMode = data.settings.absenceMode
+            daysStr = data.settings.defaultDaysInMonth.toString()
+            selectedAdminUid = data.settings.selectedContactAdminUid.ifBlank {
+                contactAdmins.firstOrNull()?.uid.orEmpty()
+            }
+        }
+    }
+
+    val selectedContactOption: ContactAdminOption? = remember(selectedAdminUid, contactAdmins) {
+        contactAdmins.firstOrNull { it.uid == selectedAdminUid } ?: contactAdmins.firstOrNull()
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1132,31 +1903,243 @@ fun AdminSettingsScreen(
             MessCard {
                 Text(tr("Mess Business Settings", "মেস সেটিংস", isBangla), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(value = messName, onValueChange = { messName = it }, label = { Text(tr("Mess / Hotel Name", "মেসের নাম", isBangla)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = messName,
+                    onValueChange = {
+                        messName = it
+                        isDirty = true
+                        saveStatusMessage = null
+                    },
+                    label = { Text(tr("Mess / Hotel Name", "মেসের নাম", isBangla)) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_mess_name_input")
+                )
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text(tr("Address", "ঠিকানা", isBangla)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = {
+                        address = it
+                        isDirty = true
+                        saveStatusMessage = null
+                    },
+                    label = { Text(tr("Address", "ঠিকানা", isBangla)) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_mess_address_input")
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = tr("Customer Dashboard Contact Admin", "গ্রাহক ড্যাশবোর্ডের যোগাযোগকারী অ্যাডমিন", isBangla),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = tr(
+                        "Choose which admin or owner appears in the Customer Dashboard header. Their phone comes from their staff profile.",
+                        "গ্রাহক ড্যাশবোর্ডে কোন অ্যাডমিন বা মালিকের নাম ও ফোন দেখাবে তা নির্বাচন করুন।",
+                        isBangla
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text(tr("Contact Phone", "ফোন", isBangla)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Spacer(modifier = Modifier.height(10.dp))
+                if (contactAdmins.isEmpty()) {
+                    Text(
+                        text = tr("No admins found. Add your phone in My Profile below.", "কোনো অ্যাডমিন পাওয়া যায়নি। নিচে 'আমার প্রোফাইল'-এ ফোন যোগ করুন।", isBangla),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        contactAdmins.forEach { option ->
+                            val isSelected = selectedContactOption?.uid == option.uid
+                            Surface(
+                                onClick = {
+                                    selectedAdminUid = option.uid
+                                    isDirty = true
+                                    saveStatusMessage = null
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) EmeraldLight.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_contact_admin_${option.uid}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isSelected) Icons.Outlined.CheckCircle else Icons.Outlined.Person,
+                                        contentDescription = null,
+                                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = option.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = if (option.roleLabel.equals("Owner", ignoreCase = true)) {
+                                                    InfoLight
+                                                } else {
+                                                    MaterialTheme.colorScheme.secondaryContainer
+                                                }
+                                            ) {
+                                                Text(
+                                                    text = if (option.roleLabel.equals("Owner", ignoreCase = true)) {
+                                                        tr("Owner", "মালিক", isBangla)
+                                                    } else {
+                                                        tr("Admin", "অ্যাডমিন", isBangla)
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (option.roleLabel.equals("Owner", ignoreCase = true)) SemanticInfo else MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Phone,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(13.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = option.phone.ifBlank { tr("No phone set in profile", "প্রোফাইলে ফোন নম্বর নেই", isBangla) },
+                                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(tr("Absence Calculation Mode", "অনুপস্থিতি হিসাবের ধরন", isBangla), style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = absenceMode == "full_day", onClick = { absenceMode = "full_day" }, label = { Text(tr("Full-Day", "পূর্ণ দিন", isBangla)) })
-                    FilterChip(selected = absenceMode == "meal_wise", onClick = { absenceMode = "meal_wise" }, label = { Text(tr("Meal-Wise", "বেলা অনুযায়ী", isBangla)) })
+                    FilterChip(
+                        selected = absenceMode == "full_day",
+                        onClick = {
+                            absenceMode = "full_day"
+                            isDirty = true
+                            saveStatusMessage = null
+                        },
+                        label = { Text(tr("Full-Day", "পূর্ণ দিন", isBangla)) }
+                    )
+                    FilterChip(
+                        selected = absenceMode == "meal_wise",
+                        onClick = {
+                            absenceMode = "meal_wise"
+                            isDirty = true
+                            saveStatusMessage = null
+                        },
+                        label = { Text(tr("Meal-Wise", "বেলা অনুযায়ী", isBangla)) }
+                    )
                 }
                 OutlinedTextField(
                     value = daysStr,
-                    onValueChange = { daysStr = it.filter { c -> c.isDigit() } },
+                    onValueChange = {
+                        daysStr = it.filter { c -> c.isDigit() }
+                        isDirty = true
+                        saveStatusMessage = null
+                    },
                     label = { Text(tr("Daily Billing Divisor (Days/Month, 28-31)", "দৈনিক বিলিং দিন ভাজক (২৮-৩১)", isBangla)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (saveStatusMessage != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (saveIsError) DangerLight.copy(alpha = 0.65f) else EmeraldLight.copy(alpha = 0.65f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (saveIsError) SemanticDanger.copy(alpha = 0.45f) else SemanticSuccess.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_save_feedback_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (saveIsError) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle,
+                                contentDescription = null,
+                                tint = if (saveIsError) SemanticDanger else SemanticSuccess,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = saveStatusMessage!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (saveIsError) SemanticDanger else SemanticSuccess,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(12.dp))
                 Button(
                     onClick = {
-                        viewModel.updateSettings(messName, address, phone, absenceMode, (daysStr.toLongOrNull() ?: 30L).coerceIn(28L, 31L))
+                        val chosen = selectedContactOption
+                        val resolvedPhone = chosen?.phone?.takeIf { it.isNotBlank() } ?: data.settings.phone
+                        val resolvedName = chosen?.name?.takeIf { it.isNotBlank() } ?: data.settings.contactOwnerName
+                        val resolvedRole = chosen?.roleLabel?.ifBlank { "Admin" } ?: data.settings.effectiveContactRole()
+                        viewModel.updateSettings(
+                            messName = messName,
+                            address = address,
+                            phone = resolvedPhone,
+                            absenceMode = absenceMode,
+                            defaultDaysInMonth = (daysStr.toLongOrNull() ?: 30L).coerceIn(28L, 31L),
+                            contactOwnerName = resolvedName,
+                            selectedContactAdminUid = chosen?.uid.orEmpty(),
+                            selectedContactAdminName = resolvedName,
+                            selectedContactAdminRole = resolvedRole,
+                            selectedContactAdminPhone = resolvedPhone
+                        ) { result ->
+                            result.onSuccess { summary ->
+                                isDirty = false
+                                saveIsError = false
+                                saveStatusMessage = summary
+                            }.onFailure { err ->
+                                saveIsError = true
+                                saveStatusMessage = err.localizedMessage
+                                    ?: tr("Failed to save settings.", "সেটিংস সংরক্ষণ করা যায়নি।", isBangla)
+                            }
+                        }
                     },
                     enabled = !isBusy && messName.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_save_button")
                 ) { Text(tr("Save Settings", "সেটিংস সংরক্ষণ করুন", isBangla)) }
             }
         }

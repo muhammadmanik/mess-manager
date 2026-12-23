@@ -1044,3 +1044,187 @@ fun AdminRecordAbsenceDialog(
         }
     )
 }
+
+@Composable
+fun AdminEditAbsenceDialog(
+    customer: CustomerProfile,
+    existing: com.example.data.model.AbsenceRequest,
+    isBangla: Boolean,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (
+        startDate: String,
+        endDate: String,
+        daysCount: Long,
+        absenceType: String,
+        mealsSkippedCount: Long,
+        reason: String?,
+        status: String
+    ) -> Unit
+) {
+    var startDate by remember(existing.id) { mutableStateOf(existing.startDate) }
+    var daysStr by remember(existing.id) { mutableStateOf(existing.daysCount.toString()) }
+    var absenceType by remember(existing.id) { mutableStateOf(existing.absenceType) }
+    var mealsStr by remember(existing.id) { mutableStateOf(existing.mealsSkippedCount.toString()) }
+    var reason by remember(existing.id) { mutableStateOf(existing.reason.orEmpty()) }
+    var status by remember(existing.id) { mutableStateOf(existing.status.lowercase()) }
+
+    val days = (daysStr.toLongOrNull() ?: 0L)
+    val calculatedEndDate = remember(startDate, days) {
+        if (BillingCalculator.isValidIsoDate(startDate) && days in 1L..31L) {
+            BillingCalculator.calculateInclusiveEndDate(startDate, days.toInt()) ?: startDate
+        } else {
+            ""
+        }
+    }
+    val meals = (mealsStr.toLongOrNull() ?: 0L)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("admin_edit_absence_dialog"),
+        title = { Text(tr("Edit Absence Request", "ছুটির আবেদন সম্পাদনা", isBangla)) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CustomerAvatar(
+                        name = customer.fullName,
+                        imageUrl = customer.profileImageUrl,
+                        size = 36.dp
+                    )
+                    Text(
+                        text = "${tr("Customer", "সদস্য", isBangla)}: ${customer.fullName}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Text(
+                    text = tr("Status", "অবস্থা", isBangla),
+                    style = MaterialTheme.typography.labelLarge
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf("pending", "approved", "rejected")) { st ->
+                        FilterChip(
+                            selected = status == st,
+                            onClick = { status = st },
+                            label = {
+                                Text(
+                                    when (st) {
+                                        "approved" -> tr("Approved", "অনুমোদিত", isBangla)
+                                        "rejected" -> tr("Rejected", "বাতিল", isBangla)
+                                        else -> tr("Pending", "অপেক্ষমাণ", isBangla)
+                                    }
+                                )
+                            },
+                            modifier = Modifier.testTag("admin_edit_absence_status_$st")
+                        )
+                    }
+                }
+                IsoDatePickerField(
+                    label = tr("Vacation Start Date", "ছুটি শুরুর তারিখ", isBangla),
+                    value = startDate,
+                    onDateSelected = { startDate = it },
+                    enabled = !isBusy,
+                    isBangla = isBangla,
+                    testTagPrefix = "admin_edit_absence_start"
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = daysStr,
+                        onValueChange = {
+                            val filtered = it.filter { c -> c.isDigit() }.take(2)
+                            daysStr = filtered
+                            val d = filtered.toLongOrNull()
+                            if (d != null && d in 1L..31L && absenceType == "full_day") {
+                                mealsStr = (d * 3L).toString()
+                            }
+                        },
+                        label = { Text(tr("Days (1-31)", "দিনের সংখ্যা", isBangla)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("admin_edit_absence_days_input")
+                    )
+                    OutlinedTextField(
+                        value = mealsStr,
+                        onValueChange = { mealsStr = it.filter { c -> c.isDigit() }.take(2) },
+                        label = { Text(tr("Meals Skipped", "বাদ মিল", isBangla)) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("admin_edit_absence_meals_input")
+                    )
+                }
+                OutlinedTextField(
+                    value = calculatedEndDate.takeIf { it.isNotBlank() }?.let { BillingCalculator.formatDisplayDate(it) }
+                        ?: tr("Enter valid start date & days", "সঠিক তারিখ ও দিন দিন", isBangla),
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text(tr("Vacation End Date (Auto-calculated inclusive)", "ছুটি শেষের তারিখ (স্বয়ংক্রিয়)", isBangla)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = absenceType == "full_day",
+                        onClick = {
+                            absenceType = "full_day"
+                            if (days in 1L..31L) mealsStr = (days * 3L).toString()
+                        },
+                        label = { Text(tr("Full Day", "পূর্ণ দিন", isBangla)) }
+                    )
+                    FilterChip(
+                        selected = absenceType == "meal_wise",
+                        onClick = { absenceType = "meal_wise" },
+                        label = { Text(tr("Meal Wise", "বেলা অনুযায়ী", isBangla)) }
+                    )
+                }
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { if (it.length <= 300) reason = it },
+                    label = { Text(tr("Reason / Note", "কারণ / নোট", isBangla)) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_edit_absence_reason_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        startDate,
+                        calculatedEndDate,
+                        days,
+                        absenceType,
+                        meals,
+                        reason.trim().takeIf { it.isNotEmpty() },
+                        status
+                    )
+                },
+                enabled = !isBusy &&
+                    BillingCalculator.isValidIsoDate(startDate) &&
+                    BillingCalculator.isValidIsoDate(calculatedEndDate) &&
+                    days in 1L..31L &&
+                    meals in 1L..93L,
+                modifier = Modifier.testTag("admin_edit_absence_save_button")
+            ) {
+                Text(tr("Save Changes", "পরিবর্তন সংরক্ষণ", isBangla))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(tr("Cancel", "বাতিল", isBangla)) }
+        }
+    )
+}

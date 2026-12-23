@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Share
@@ -65,6 +66,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.outlined.Delete
+import com.example.ui.admin.BillEntryDateHeaderRow
+import com.example.ui.admin.buildDescendingDatesForPeriod
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -120,7 +123,8 @@ fun CustomerBillsScreen(
     readOnly: Boolean = false,
     onSelectMonth: (String) -> Unit,
     onSelectAllTime: () -> Unit = {},
-    onSubmitPaymentClick: () -> Unit
+    onSubmitPaymentClick: () -> Unit,
+    onAddDepositClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val isAllTime = data.isAllTimeSelected
@@ -582,7 +586,8 @@ fun CustomerBillsScreen(
                 customer = customer,
                 securityDeposit = data.securityDeposit,
                 refunds = data.refunds,
-                isBangla = isBangla
+                isBangla = isBangla,
+                onAddDepositClick = if (!readOnly) onAddDepositClick else null
             )
         }
 
@@ -727,6 +732,9 @@ fun CustomerHistoryScreen(
     }
     val pagerState = rememberPagerState(pageCount = { tabs.size })
     val coroutineScope = rememberCoroutineScope()
+    var extraMealFilter by remember { mutableStateOf("all") }
+    var dailyMealFilter by remember { mutableStateOf("all") }
+
     val visibleExtraEntries = remember(data.extraFoodEntries, isAllTime, activeMonth, data.currentReferenceToday) {
         data.extraFoodEntries.filter { e ->
             e.status != "deleted" && if (isAllTime) {
@@ -736,6 +744,21 @@ fun CustomerHistoryScreen(
             }
         }
     }
+    val filteredExtraEntries = remember(visibleExtraEntries, extraMealFilter) {
+        if (extraMealFilter == "all") visibleExtraEntries
+        else visibleExtraEntries.filter { it.mealType.trim().equals(extraMealFilter, ignoreCase = true) }
+    }
+    val groupedExtraDates = remember(filteredExtraEntries, visibleExtraEntries, isAllTime, activeMonth, data.currentReferenceToday) {
+        val byDate = filteredExtraEntries.groupBy { it.entryDate }
+        val dates = buildDescendingDatesForPeriod(
+            isAllTime = isAllTime,
+            selectedMonth = activeMonth,
+            existingDates = visibleExtraEntries.map { it.entryDate },
+            referenceTodayDate = data.currentReferenceToday
+        )
+        dates.map { d -> d to byDate[d].orEmpty() }
+    }
+
     val visibleDailyBills = remember(data.dailyBills, isAllTime, activeMonth, data.currentReferenceToday) {
         data.dailyBills.filter { b ->
             b.status != "deleted" && if (isAllTime) {
@@ -747,6 +770,20 @@ fun CustomerHistoryScreen(
             compareByDescending<DailyBill> { it.billDate }
                 .thenByDescending { it.createdAt?.seconds ?: 0L }
         )
+    }
+    val filteredDailyBills = remember(visibleDailyBills, dailyMealFilter) {
+        if (dailyMealFilter == "all") visibleDailyBills
+        else visibleDailyBills.filter { it.normalizedMealType().equals(dailyMealFilter, ignoreCase = true) }
+    }
+    val groupedDailyDates = remember(filteredDailyBills, visibleDailyBills, isAllTime, activeMonth, data.currentReferenceToday) {
+        val byDate = filteredDailyBills.groupBy { it.billDate }
+        val dates = buildDescendingDatesForPeriod(
+            isAllTime = isAllTime,
+            selectedMonth = activeMonth,
+            existingDates = visibleDailyBills.map { it.billDate },
+            referenceTodayDate = data.currentReferenceToday
+        )
+        dates.map { d -> d to byDate[d].orEmpty() }
     }
     val visibleAbsences = remember(data.absenceRequests, isAllTime, activeMonth) {
         if (isAllTime) {
@@ -831,60 +868,104 @@ fun CustomerHistoryScreen(
                 }
                 when (resolvedCategory) {
                     "daily_bills" -> {
-                        if (visibleDailyBills.isEmpty()) {
-                            item {
-                                EmptyStateCard(
-                                    title = tr("No daily bills history", "কোনো দৈনিক বিলের ইতিহাস নেই", isBangla),
-                                    subtitle = tr("Your recorded daily food bills appear here.", "আপনার নথিভুক্ত দৈনিক বিল এখানে দেখাবে।", isBangla)
+                        item(key = "history_daily_filter_row") {
+                            MealPeriodFilterChipRow(
+                                selectedMeal = dailyMealFilter,
+                                onSelectMeal = { dailyMealFilter = it },
+                                isBangla = isBangla,
+                                testTagPrefix = "history_daily_meal_filter"
+                            )
+                        }
+                        groupedDailyDates.forEach { (dateIso, dayBills) ->
+                            val dayTotal = dayBills.sumOf { it.effectiveGrandTotalPoisha() }
+                            item(key = "hist_daily_hdr_$dateIso") {
+                                BillEntryDateHeaderRow(
+                                    dateIso = dateIso,
+                                    entryCount = dayBills.size,
+                                    totalPoisha = dayTotal,
+                                    isBangla = isBangla
                                 )
                             }
-                        } else {
-                            items(visibleDailyBills, key = { it.id }) { dBill ->
-                                DailyBillEntryCard(
-                                    bill = dBill,
-                                    isBangla = isBangla,
-                                    canModify = false,
-                                    onEditClick = {},
-                                    onDeleteClick = {}
-                                )
+                            if (dayBills.isEmpty()) {
+                                item(key = "hist_daily_empty_$dateIso") {
+                                    Text(
+                                        text = tr("No entries", "কোনো এন্ট্রি নেই", isBangla),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                                    )
+                                }
+                            } else {
+                                items(dayBills, key = { it.id }) { dBill ->
+                                    DailyBillEntryCard(
+                                        bill = dBill,
+                                        isBangla = isBangla,
+                                        canModify = false,
+                                        onEditClick = {},
+                                        onDeleteClick = {}
+                                    )
+                                }
                             }
                         }
                     }
                     "extra_food" -> {
-                        if (visibleExtraEntries.isEmpty()) {
-                            item {
-                                EmptyStateCard(
-                                    title = tr("No extra food history", "কোনো ইতিহাস নেই", isBangla),
-                                    subtitle = tr("Your submitted extra food logs appear here.", "আপনার অতিরিক্ত খাবারের তালিকা এখানে দেখাবে।", isBangla)
+                        item(key = "history_extra_filter_row") {
+                            MealPeriodFilterChipRow(
+                                selectedMeal = extraMealFilter,
+                                onSelectMeal = { extraMealFilter = it },
+                                isBangla = isBangla,
+                                testTagPrefix = "history_extra_meal_filter"
+                            )
+                        }
+                        groupedExtraDates.forEach { (dateIso, dayEntries) ->
+                            val dayTotal = dayEntries
+                                .filter { it.status in BillingCalculator.BILLED_EXTRA_FOOD_STATUSES }
+                                .sumOf { it.totalPricePoisha }
+                            item(key = "hist_extra_hdr_$dateIso") {
+                                BillEntryDateHeaderRow(
+                                    dateIso = dateIso,
+                                    entryCount = dayEntries.size,
+                                    totalPoisha = dayTotal,
+                                    isBangla = isBangla
                                 )
                             }
-                        } else {
-                            items(visibleExtraEntries, key = { it.id }) { e ->
-                                MessCard {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("${e.foodName} × ${e.quantity}", style = MaterialTheme.typography.titleMedium)
-                                            Text(
-                                                "${BillingCalculator.formatDisplayDate(e.entryDate)} • ${MessLabels.mealType(e.mealType, isBangla)} • ${MessLabels.extraFoodSource(e.source, isBangla)}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            if (!e.note.isNullOrBlank()) {
-                                                Text(e.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (dayEntries.isEmpty()) {
+                                item(key = "hist_extra_empty_$dateIso") {
+                                    Text(
+                                        text = tr("No entries", "কোনো এন্ট্রি নেই", isBangla),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                                    )
+                                }
+                            } else {
+                                items(dayEntries, key = { it.id }) { e ->
+                                    MessCard {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text("${e.foodName} × ${e.quantity}", style = MaterialTheme.typography.titleMedium)
+                                                Text(
+                                                    "${BillingCalculator.formatDisplayDate(e.entryDate)} • ${MessLabels.mealType(e.mealType, isBangla)} • ${MessLabels.extraFoodSource(e.source, isBangla)}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                if (!e.note.isNullOrBlank()) {
+                                                    Text(e.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
                                             }
-                                        }
-                                        Column(horizontalAlignment = Alignment.End) {
-                                            Text(
-                                                BillingCalculator.formatBdt(e.totalPricePoisha),
-                                                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Spacer(modifier = Modifier.height(4.dp))
-                                            StatusBadge(status = e.status, isBangla = isBangla)
+                                            Column(horizontalAlignment = Alignment.End) {
+                                                Text(
+                                                    BillingCalculator.formatBdt(e.totalPricePoisha),
+                                                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                StatusBadge(status = e.status, isBangla = isBangla)
+                                            }
                                         }
                                     }
                                 }
@@ -1122,6 +1203,8 @@ fun CustomerProfileScreen(
     onUpdateContact: (String, String, () -> Unit) -> Unit,
     onUpdateProfilePhoto: ((Uri, () -> Unit) -> Unit)? = null,
     onChangePhoneNumber: ((String, String, () -> Unit) -> Unit)? = null,
+    onAddDepositClick: (() -> Unit)? = null,
+    onRequestNameChange: ((String, String?, () -> Unit) -> Unit)? = null,
     onExitAdminPreview: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -1137,6 +1220,10 @@ fun CustomerProfileScreen(
     var pendingPhotoUri by remember(customer.profileImageUrl) { mutableStateOf<Uri?>(null) }
     var showChangePhoneDialog by remember { mutableStateOf(false) }
     var showPaymentAccountsDialog by remember { mutableStateOf(false) }
+    var showNameChangeDialog by remember { mutableStateOf(false) }
+    val pendingNameRequest = remember(data.nameChangeRequests) {
+        data.nameChangeRequests.firstOrNull { it.status.equals("pending", ignoreCase = true) }
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -1200,6 +1287,30 @@ fun CustomerProfileScreen(
                                     )
                                 }
                             }
+                            if (!readOnly && onRequestNameChange != null) {
+                                IconButton(
+                                    onClick = { showNameChangeDialog = true },
+                                    modifier = Modifier.testTag("profile_request_name_change_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Edit,
+                                        contentDescription = tr("Request name change", "নাম পরিবর্তনের অনুরোধ", isBangla),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                        if (pendingNameRequest != null) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = tr(
+                                    "Name change pending: ${pendingNameRequest.requestedName}",
+                                    "নাম পরিবর্তন প্রক্রিয়াধীন: ${pendingNameRequest.requestedName}",
+                                    isBangla
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SemanticWarning
+                            )
                         }
                         if (customer.phone.isNotBlank()) {
                             Text(
@@ -1368,54 +1479,18 @@ fun CustomerProfileScreen(
                 customer = customer,
                 securityDeposit = data.securityDeposit,
                 refunds = data.refunds,
-                isBangla = isBangla
+                isBangla = isBangla,
+                onAddDepositClick = if (!readOnly) onAddDepositClick else null
             )
         }
         item {
-            MessCard(
+            PaymentNumbersCompactCard(
+                paymentAccounts = data.paymentAccounts,
+                isBangla = isBangla,
                 onClick = { showPaymentAccountsDialog = true },
-                modifier = Modifier.testTag("customer_payment_numbers_card")
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AccountBalanceWallet,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Column {
-                            Text(
-                                text = tr("Payment Numbers", "টাকা পাঠানোর নম্বর", isBangla),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = if (data.paymentAccounts.hasAnyConfigured()) {
-                                    tr("Tap to view & copy bKash, Nagad, Rocket or Bank info", "bKash, Nagad, Rocket বা ব্যাংক তথ্য দেখতে ট্যাপ করুন", isBangla)
-                                } else {
-                                    tr("View payment receive numbers (read-only)", "পেমেন্ট নম্বর দেখুন (শুধু দেখার জন্য)", isBangla)
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    TextButton(
-                        onClick = { showPaymentAccountsDialog = true },
-                        modifier = Modifier.testTag("open_payment_numbers_button")
-                    ) {
-                        Text(tr("View", "দেখুন", isBangla))
-                    }
-                }
-            }
+                cardTestTag = "customer_payment_numbers_card",
+                buttonTestTag = "open_payment_numbers_button"
+            )
         }
         item {
             MessCard {
@@ -1551,6 +1626,116 @@ fun CustomerProfileScreen(
             onDismiss = { showPaymentAccountsDialog = false }
         )
     }
+
+    if (showNameChangeDialog) {
+        RequestNameChangeDialog(
+            currentName = customer.fullName,
+            isBangla = isBangla,
+            isSubmitting = isSubmitting,
+            onDismiss = { showNameChangeDialog = false },
+            onSubmit = { requestedName, reason ->
+                onRequestNameChange?.invoke(requestedName, reason) {
+                    showNameChangeDialog = false
+                }
+            }
+        )
+    }
+}
+
+@Composable
+fun RequestNameChangeDialog(
+    currentName: String,
+    isBangla: Boolean,
+    isSubmitting: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (requestedName: String, reason: String?) -> Unit
+) {
+    var requestedName by remember { mutableStateOf("") }
+    var reason by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
+        title = {
+            Text(tr("Request Name Change", "নাম পরিবর্তনের অনুরোধ", isBangla))
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = tr(
+                        "Current name: $currentName. Admin must approve before it updates.",
+                        "বর্তমান নাম: $currentName। অ্যাডমিন অনুমোদনের পর নাম পরিবর্তন হবে।",
+                        isBangla
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = requestedName,
+                    onValueChange = {
+                        requestedName = it
+                        errorMsg = null
+                    },
+                    label = { Text(tr("New Full Name", "নতুন পূর্ণ নাম", isBangla)) },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("name_change_requested_input")
+                )
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it },
+                    label = { Text(tr("Reason (optional)", "কারণ (ঐচ্ছিক)", isBangla)) },
+                    maxLines = 3,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("name_change_reason_input")
+                )
+                if (errorMsg != null) {
+                    Text(
+                        text = errorMsg.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = requestedName.trim()
+                    when {
+                        trimmed.length < 2 -> {
+                            errorMsg = tr("Enter at least 2 characters.", "কমপক্ষে ২ অক্ষর লিখুন।", isBangla)
+                        }
+                        trimmed == currentName.trim() -> {
+                            errorMsg = tr("Enter a different name from your current name.", "বর্তমান নামের চেয়ে ভিন্ন একটি নাম দিন।", isBangla)
+                        }
+                        else -> {
+                            onSubmit(trimmed, reason.trim().takeIf { it.isNotEmpty() })
+                        }
+                    }
+                },
+                enabled = !isSubmitting,
+                modifier = Modifier.testTag("name_change_submit_button")
+            ) {
+                if (isSubmitting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                } else {
+                    Text(tr("Send Request", "অনুরোধ পাঠান", isBangla))
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isSubmitting) {
+                Text(tr("Cancel", "বাতিল", isBangla))
+            }
+        }
+    )
 }
 
 @Composable
@@ -1869,6 +2054,7 @@ fun CustomerNotificationsDialog(
     val visibleNotifs = remember(data.notifications, currentUserId) {
         data.notifications.filter { currentUserId !in it.dismissedBy }
     }
+    var showClearConfirm by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1960,7 +2146,7 @@ fun CustomerNotificationsDialog(
         },
         dismissButton = {
             TextButton(
-                onClick = { onClearNotifications(visibleNotifs.map { it.id }) },
+                onClick = { showClearConfirm = true },
                 enabled = visibleNotifs.isNotEmpty(),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -1980,6 +2166,45 @@ fun CustomerNotificationsDialog(
             }
         }
     )
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = {
+                Text(tr("Clear all notifications?", "সব বিজ্ঞপ্তি মুছে ফেলবেন?", isBangla))
+            },
+            text = {
+                Text(
+                    tr(
+                        "This will clear all currently visible notifications.",
+                        "এটি বর্তমানে থাকা সব বিজ্ঞপ্তি মুছে ফেলবে।",
+                        isBangla
+                    )
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showClearConfirm = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(tr("Cancel", "বাতিল", isBangla))
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearConfirm = false
+                        onClearNotifications(visibleNotifs.map { it.id })
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_clear_customer_notifications_button")
+                ) {
+                    Text(tr("OK", "ঠিক আছে", isBangla))
+                }
+            }
+        )
+    }
 }
 
 @Composable

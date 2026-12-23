@@ -159,6 +159,8 @@ fun CustomerPortal(
     var showPaymentDialog by remember { mutableStateOf(false) }
     var showAddExtraBillDialog by remember { mutableStateOf(false) }
     var showDailyBillDialog by remember { mutableStateOf(false) }
+    var showAddDepositDialog by remember { mutableStateOf(false) }
+    var selectedDailyBillMealType by remember { mutableStateOf("breakfast") }
     var editingDailyBill by remember { mutableStateOf<DailyBill?>(null) }
     var deletingDailyBill by remember { mutableStateOf<DailyBill?>(null) }
 
@@ -234,6 +236,29 @@ fun CustomerPortal(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val settings = stateData?.settings
+                            val messPhone = settings?.effectiveContactPhone().orEmpty()
+                            val messOwner = settings?.effectiveContactName().orEmpty()
+                            val contactRole = settings?.effectiveContactRole().orEmpty()
+                            val ownerLabel = if (messOwner.isNotBlank() && contactRole.isNotBlank()) {
+                                "$messOwner ($contactRole)"
+                            } else {
+                                messOwner
+                            }
+                            val contactLine = listOfNotNull(
+                                messPhone.takeIf { it.isNotBlank() },
+                                ownerLabel.takeIf { it.isNotBlank() }
+                            ).joinToString(" • ")
+                            if (contactLine.isNotBlank()) {
+                                Text(
+                                    text = contactLine,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("customer_dashboard_mess_contact")
+                                )
+                            }
                             if (isAdminPreview) {
                                 Text(
                                     text = tr("Member Preview", "সদস্য প্রিভিউ", isBangla),
@@ -490,7 +515,8 @@ fun CustomerPortal(
                                         profileImageUri = photoUri
                                     )
                                 },
-                                onSignOut = onSignOut
+                                onSignOut = onSignOut,
+                                paymentAccounts = data.paymentAccounts
                             )
                         }
                         customer.status == "pending" -> {
@@ -700,7 +726,8 @@ fun CustomerPortal(
                                             readOnly = isClosed,
                                             onSelectMonth = viewModel::selectMonth,
                                             onSelectAllTime = viewModel::selectAllTime,
-                                            onSubmitPaymentClick = { if (!isClosed) showPaymentDialog = true }
+                                            onSubmitPaymentClick = { if (!isClosed) showPaymentDialog = true },
+                                            onAddDepositClick = { if (!isClosed) showAddDepositDialog = true }
                                         )
                                         CustomerTab.HISTORY -> CustomerHistoryScreen(
                                             data = data,
@@ -753,6 +780,12 @@ fun CustomerPortal(
                                             onChangePhoneNumber = { pwd, newP, done ->
                                                 if (!isClosed) viewModel.changePhoneNumber(pwd, newP, isBangla, done)
                                             },
+                                            onAddDepositClick = { if (!isClosed) showAddDepositDialog = true },
+                                            onRequestNameChange = if (!isClosed) {
+                                                { requestedName, reason, done ->
+                                                    viewModel.submitNameChangeRequest(customer, requestedName, reason, done)
+                                                }
+                                            } else null,
                                             onExitAdminPreview = onExitAdminPreview,
                                             onSignOut = onSignOut
                                         )
@@ -855,20 +888,27 @@ fun CustomerPortal(
                             onDismiss = {
                                 viewModel.clearDailyBillError()
                                 editingDailyBill = null
+                                selectedDailyBillMealType = "breakfast"
                                 showDailyBillDialog = false
+                            },
+                            onMealTypeSelected = { slot ->
+                                selectedDailyBillMealType = slot
                             },
                             onSubmit = { billDate, items, note, token ->
                                 val targetEdit = editingDailyBill
+                                val mealType = selectedDailyBillMealType
                                 if (targetEdit != null) {
                                     viewModel.updateDailyBill(
                                         customer = customer,
                                         bill = targetEdit,
                                         billDate = billDate,
                                         items = items,
-                                        note = note
+                                        note = note,
+                                        mealType = mealType
                                     ) {
                                         viewModel.clearDailyBillError()
                                         editingDailyBill = null
+                                        selectedDailyBillMealType = "breakfast"
                                         showDailyBillDialog = false
                                     }
                                 } else {
@@ -877,11 +917,35 @@ fun CustomerPortal(
                                         billDate = billDate,
                                         items = items,
                                         note = note,
-                                        submissionToken = token
+                                        submissionToken = token,
+                                        mealType = mealType
                                     ) {
                                         viewModel.clearDailyBillError()
+                                        selectedDailyBillMealType = "breakfast"
                                         showDailyBillDialog = false
                                     }
+                                }
+                            }
+                        )
+                    }
+
+                    if (showAddDepositDialog && customer != null && customer.status == "active") {
+                        AddSecurityDepositDialog(
+                            customerName = customer.fullName,
+                            currentTotalDepositPoisha = data.securityDeposit?.originalAmountPoisha ?: customer.effectiveSecurityDepositPoisha(),
+                            isBangla = isBangla,
+                            isSubmitting = isSubmitting,
+                            onDismiss = { showAddDepositDialog = false },
+                            onSubmit = { amountPoisha, method, sender, date, notes ->
+                                viewModel.submitAdditionalSecurityDeposit(
+                                    customer = customer,
+                                    amountPoisha = amountPoisha,
+                                    paymentMethod = method,
+                                    senderOrAccount = sender,
+                                    paymentDate = date,
+                                    notes = notes
+                                ) {
+                                    showAddDepositDialog = false
                                 }
                             }
                         )

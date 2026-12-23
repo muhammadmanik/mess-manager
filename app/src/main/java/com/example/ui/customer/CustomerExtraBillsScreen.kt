@@ -72,6 +72,8 @@ import com.example.ui.theme.InfoLight
 import com.example.ui.theme.SecondaryCyan
 import com.example.ui.theme.SemanticDanger
 import com.example.ui.theme.SemanticInfo
+import com.example.ui.admin.BillEntryDateHeaderRow
+import com.example.ui.admin.buildDescendingDatesForPeriod
 import com.example.ui.viewmodel.CustomerDashboardData
 import com.example.util.BillingCalculator
 import com.example.util.MessLabels
@@ -94,7 +96,9 @@ fun CustomerExtraBillsScreen(
         BillingCalculator.formatMonthLabel(activeMonth, isBangla)
     }
 
-    val entries = remember(data.extraFoodEntries, isAllTime, activeMonth, data.currentReferenceToday) {
+    var selectedMealFilter by remember { mutableStateOf("all") }
+
+    val periodEntries = remember(data.extraFoodEntries, isAllTime, activeMonth, data.currentReferenceToday) {
         data.extraFoodEntries
             .filter { e ->
                 e.status != "deleted" && if (isAllTime) {
@@ -108,9 +112,26 @@ fun CustomerExtraBillsScreen(
                     .thenByDescending { it.createdAt?.seconds ?: 0L }
             )
     }
+    val entries = remember(periodEntries, selectedMealFilter) {
+        if (selectedMealFilter == "all") {
+            periodEntries
+        } else {
+            periodEntries.filter { it.mealType.trim().equals(selectedMealFilter, ignoreCase = true) }
+        }
+    }
     val totalExtraAmountPoisha = remember(entries) {
         entries.filter { it.status in BillingCalculator.BILLED_EXTRA_FOOD_STATUSES }
             .sumOf { it.totalPricePoisha }
+    }
+    val groupedDates = remember(entries, periodEntries, isAllTime, activeMonth, data.currentReferenceToday) {
+        val byDate = entries.groupBy { it.entryDate }
+        val dates = buildDescendingDatesForPeriod(
+            isAllTime = isAllTime,
+            selectedMonth = activeMonth,
+            existingDates = periodEntries.map { it.entryDate },
+            referenceTodayDate = data.currentReferenceToday
+        )
+        dates.map { dateIso -> dateIso to (byDate[dateIso].orEmpty()) }
     }
 
     LazyColumn(
@@ -215,60 +236,80 @@ fun CustomerExtraBillsScreen(
             }
         }
 
-        if (entries.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    title = tr("No extra food bills yet", "এখনো কোনো অতিরিক্ত বিল নেই", isBangla),
-                    subtitle = tr(
-                        "Tap \"Add Bill\" above to add recently added or custom extra food items.",
-                        "সম্প্রতি যোগ করা বা কাস্টম অতিরিক্ত খাবার যোগ করতে ওপরের \"বিল যোগ করুন\" বাটনে ট্যাপ করুন।",
-                        isBangla
-                    )
+        item {
+            MealPeriodFilterChipRow(
+                selectedMeal = selectedMealFilter,
+                onSelectMeal = { selectedMealFilter = it },
+                isBangla = isBangla,
+                testTagPrefix = "extra_bills_meal_filter"
+            )
+        }
+
+        groupedDates.forEach { (dateIso, dayEntries) ->
+            val dayTotal = dayEntries
+                .filter { it.status in BillingCalculator.BILLED_EXTRA_FOOD_STATUSES }
+                .sumOf { it.totalPricePoisha }
+            item(key = "extra_date_hdr_$dateIso") {
+                BillEntryDateHeaderRow(
+                    dateIso = dateIso,
+                    entryCount = dayEntries.size,
+                    totalPoisha = dayTotal,
+                    isBangla = isBangla
                 )
             }
-        } else {
-            items(entries, key = { it.id }) { entry ->
-                MessCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${entry.foodName} × ${entry.quantity}",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "${BillingCalculator.formatDisplayDate(entry.entryDate)} • ${MessLabels.mealType(entry.mealType, isBangla)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "${BillingCalculator.formatBdt(entry.unitPricePoisha)}/${tr("unit", "টি", isBangla)} • ${MessLabels.extraFoodSource(entry.source, isBangla)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            if (!entry.note.isNullOrBlank()) {
+            if (dayEntries.isEmpty()) {
+                item(key = "extra_date_empty_$dateIso") {
+                    Text(
+                        text = tr("No entries", "কোনো এন্ট্রি নেই", isBangla),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                    )
+                }
+            } else {
+                items(dayEntries, key = { it.id }) { entry ->
+                    MessCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${entry.foodName} × ${entry.quantity}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = entry.note,
+                                    text = "${BillingCalculator.formatDisplayDate(entry.entryDate)} • ${MessLabels.mealType(entry.mealType, isBangla)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                Text(
+                                    text = "${BillingCalculator.formatBdt(entry.unitPricePoisha)}/${tr("unit", "টি", isBangla)} • ${MessLabels.extraFoodSource(entry.source, isBangla)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                if (!entry.note.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = entry.note,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = BillingCalculator.formatBdt(entry.totalPricePoisha),
-                                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            StatusBadge(status = entry.status, isBangla = isBangla)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = BillingCalculator.formatBdt(entry.totalPricePoisha),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                StatusBadge(status = entry.status, isBangla = isBangla)
+                            }
                         }
                     }
                 }

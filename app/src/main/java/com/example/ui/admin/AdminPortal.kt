@@ -144,10 +144,11 @@ enum class AdminSection(val icon: ImageVector) {
     CUSTOMERS(Icons.Outlined.People),
     PACKAGES(Icons.Outlined.Inventory2),
     MENU(Icons.Outlined.RestaurantMenu),
-    CUSTOMER_FOOD_ENTRIES(Icons.Outlined.Fastfood),
     ABSENCES(Icons.Outlined.EventBusy),
     BILLING(Icons.AutoMirrored.Outlined.ReceiptLong),
     PAYMENTS(Icons.Outlined.Payments),
+    DAILY_ENTRIES(Icons.AutoMirrored.Outlined.ReceiptLong),
+    EXTRA_ENTRIES(Icons.Outlined.Fastfood),
     REPORTS(Icons.Outlined.Assessment),
     SETTINGS(Icons.Outlined.Settings)
 }
@@ -157,10 +158,11 @@ private fun AdminSection.label(isBangla: Boolean): String = when (this) {
     AdminSection.CUSTOMERS -> tr("Customers", "গ্রাহকবৃন্দ", isBangla)
     AdminSection.PACKAGES -> tr("Packages", "প্যাকেজ", isBangla)
     AdminSection.MENU -> tr("Food Menu", "খাবারের মেনু", isBangla)
-    AdminSection.CUSTOMER_FOOD_ENTRIES -> tr("Customer Food Entries", "গ্রাহকদের খাবার এন্ট্রি", isBangla)
     AdminSection.ABSENCES -> tr("Absence Requests", "ছুটির আবেদন", isBangla)
     AdminSection.BILLING -> tr("Daily Billing", "দৈনিক বিলিং", isBangla)
     AdminSection.PAYMENTS -> tr("Payments", "পেমেন্ট", isBangla)
+    AdminSection.DAILY_ENTRIES -> tr("Daily Entries", "দৈনিক এন্ট্রি", isBangla)
+    AdminSection.EXTRA_ENTRIES -> tr("Extra Entries", "অতিরিক্ত এন্ট্রি", isBangla)
     AdminSection.REPORTS -> tr("Reports", "রিপোর্ট", isBangla)
     AdminSection.SETTINGS -> tr("Settings", "সেটিংস", isBangla)
 }
@@ -191,8 +193,8 @@ fun AdminPortal(
 
     val customersListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val packagesListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
-    val foodCustomersListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
-    val foodCustomEntriesListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val dailyEntriesListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    val extraEntriesListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val absencesListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val billingListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val paymentsListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
@@ -278,6 +280,8 @@ fun AdminPortal(
                                         Badge { Text(data!!.pendingAbsencesCount.toString()) }
                                     } else if (sec == AdminSection.PAYMENTS && (data?.pendingPaymentsCount ?: 0) > 0) {
                                         Badge { Text(data!!.pendingPaymentsCount.toString()) }
+                                    } else if (sec == AdminSection.EXTRA_ENTRIES && (data?.extraFoodEntries?.count { it.status.equals("pending", ignoreCase = true) } ?: 0) > 0) {
+                                        Badge { Text(data!!.extraFoodEntries.count { it.status.equals("pending", ignoreCase = true) }.toString()) }
                                     }
                                 },
                                 colors = NavigationDrawerItemDefaults.colors(
@@ -399,8 +403,8 @@ fun AdminPortal(
                                 val quickTabs = listOf(
                                     Triple(AdminSection.DASHBOARD, Icons.Filled.Dashboard to Icons.Outlined.Dashboard, tr("Overview", "ড্যাশবোর্ড", isBangla)),
                                     Triple(AdminSection.CUSTOMERS, Icons.Filled.People to Icons.Outlined.People, tr("Customers", "গ্রাহক", isBangla)),
-                                    Triple(AdminSection.ABSENCES, Icons.Filled.EventBusy to Icons.Outlined.EventBusy, tr("Absences", "ছুটি", isBangla)),
-                                    Triple(AdminSection.PAYMENTS, Icons.Filled.Payments to Icons.Outlined.Payments, tr("Payments", "পেমেন্ট", isBangla))
+                                    Triple(AdminSection.DAILY_ENTRIES, Icons.AutoMirrored.Outlined.ReceiptLong to Icons.AutoMirrored.Outlined.ReceiptLong, tr("Daily", "দৈনিক", isBangla)),
+                                    Triple(AdminSection.EXTRA_ENTRIES, Icons.Outlined.Fastfood to Icons.Outlined.Fastfood, tr("Extra", "অতিরিক্ত", isBangla))
                                 )
                                 quickTabs.forEach { (sec, icons, label) ->
                                     val selected = selectedCustomerId == null && currentSection == sec
@@ -517,17 +521,6 @@ fun AdminPortal(
                                                 listState = packagesListState
                                             )
                                             AdminSection.MENU -> AdminMenuScreen(d, isBangla, isBusy, viewModel)
-                                            AdminSection.CUSTOMER_FOOD_ENTRIES -> AdminCustomerFoodEntriesScreen(
-                                                data = d,
-                                                isBangla = isBangla,
-                                                isBusy = isBusy,
-                                                viewModel = viewModel,
-                                                onSelectMonth = viewModel::selectDashboardMonth,
-                                                onReturnToCurrentMonth = viewModel::selectCurrentMonth,
-                                                onSelectAllTime = viewModel::selectAllTime,
-                                                customersTabListState = foodCustomersListState,
-                                                customEntriesTabListState = foodCustomEntriesListState
-                                            )
                                             AdminSection.ABSENCES -> AdminAbsenceScreen(
                                                  data = d,
                                                  isBangla = isBangla,
@@ -550,15 +543,35 @@ fun AdminPortal(
                                                 listState = billingListState
                                             )
                                             AdminSection.PAYMENTS -> AdminPaymentsScreen(
-                                                 data = d,
-                                                 isBangla = isBangla,
-                                                 isBusy = isBusy,
-                                                 viewModel = viewModel,
-                                                 onSelectMonth = viewModel::selectDashboardMonth,
-                                                 onReturnToCurrentMonth = viewModel::selectCurrentMonth,
-                                                 onSelectAllTime = viewModel::selectAllTime,
-                                                 listState = paymentsListState
-                                             )
+                                                data = d,
+                                                isBangla = isBangla,
+                                                isBusy = isBusy,
+                                                viewModel = viewModel,
+                                                onSelectMonth = viewModel::selectDashboardMonth,
+                                                onReturnToCurrentMonth = viewModel::selectCurrentMonth,
+                                                onSelectAllTime = viewModel::selectAllTime,
+                                                listState = paymentsListState
+                                            )
+                                            AdminSection.DAILY_ENTRIES -> AdminDailyBillEntriesScreen(
+                                                data = d,
+                                                isBangla = isBangla,
+                                                isBusy = isBusy,
+                                                viewModel = viewModel,
+                                                onSelectMonth = viewModel::selectDashboardMonth,
+                                                onReturnToCurrentMonth = viewModel::selectCurrentMonth,
+                                                onSelectAllTime = viewModel::selectAllTime,
+                                                listState = dailyEntriesListState
+                                            )
+                                            AdminSection.EXTRA_ENTRIES -> AdminExtraBillEntriesScreen(
+                                                data = d,
+                                                isBangla = isBangla,
+                                                isBusy = isBusy,
+                                                viewModel = viewModel,
+                                                onSelectMonth = viewModel::selectDashboardMonth,
+                                                onReturnToCurrentMonth = viewModel::selectCurrentMonth,
+                                                onSelectAllTime = viewModel::selectAllTime,
+                                                listState = extraEntriesListState
+                                            )
                                             AdminSection.REPORTS -> AdminReportsScreen(
                                                 data = d,
                                                 isBangla = isBangla,
@@ -592,6 +605,7 @@ fun AdminPortal(
                                     val visibleAdminNotifs = remember(d.notifications, d.currentAdminId) {
                                         d.notifications.filter { d.currentAdminId !in it.dismissedBy }
                                     }
+                                    var showClearAdminNotifsConfirm by remember { mutableStateOf(false) }
 
                                     AlertDialog(
                                         onDismissRequest = { showNotifications = false },
@@ -747,7 +761,7 @@ fun AdminPortal(
                                         },
                                         dismissButton = {
                                             TextButton(
-                                                onClick = { viewModel.clearNotifications(visibleAdminNotifs.map { it.id }) },
+                                                onClick = { showClearAdminNotifsConfirm = true },
                                                 enabled = visibleAdminNotifs.isNotEmpty(),
                                                 modifier = Modifier
                                                     .heightIn(min = 48.dp)
@@ -767,6 +781,45 @@ fun AdminPortal(
                                             }
                                         }
                                     )
+
+                                    if (showClearAdminNotifsConfirm) {
+                                        AlertDialog(
+                                            onDismissRequest = { showClearAdminNotifsConfirm = false },
+                                            title = {
+                                                Text(tr("Clear all notifications?", "সব বিজ্ঞপ্তি মুছে ফেলবেন?", isBangla))
+                                            },
+                                            text = {
+                                                Text(
+                                                    tr(
+                                                        "This will clear all currently visible notifications.",
+                                                        "এটি বর্তমানে থাকা সব বিজ্ঞপ্তি মুছে ফেলবে।",
+                                                        isBangla
+                                                    )
+                                                )
+                                            },
+                                            dismissButton = {
+                                                TextButton(
+                                                    onClick = { showClearAdminNotifsConfirm = false },
+                                                    modifier = Modifier.heightIn(min = 48.dp)
+                                                ) {
+                                                    Text(tr("Cancel", "বাতিল", isBangla))
+                                                }
+                                            },
+                                            confirmButton = {
+                                                Button(
+                                                    onClick = {
+                                                        showClearAdminNotifsConfirm = false
+                                                        viewModel.clearNotifications(visibleAdminNotifs.map { it.id })
+                                                    },
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("confirm_clear_admin_notifications_button")
+                                                ) {
+                                                    Text(tr("OK", "ঠিক আছে", isBangla))
+                                                }
+                                            }
+                                        )
+                                    }
                                 }
 
                                 if (approvingCustomerFromNotif != null) {
@@ -1389,7 +1442,7 @@ fun AdminDashboardOverview(
                         icon = Icons.Outlined.Fastfood,
                         accentColor = SemanticInfo,
                         accentBg = InfoLight,
-                        onClick = { onNavigate(AdminSection.CUSTOMER_FOOD_ENTRIES) },
+                        onClick = { onNavigate(AdminSection.EXTRA_ENTRIES) },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("dashboard_kpi_extra_food")
@@ -1399,7 +1452,7 @@ fun AdminDashboardOverview(
                         value = BillingCalculator.formatBdt(displayFoodPaymentsPoisha),
                         subtitle = "${tr("Verified", "যাচাইকৃত", isBangla)} • $periodScopeLabel",
                         icon = Icons.Outlined.Payments,
-                        onClick = { onNavigate(AdminSection.PAYMENTS) },
+                        onClick = { onNavigate(AdminSection.REPORTS) },
                         modifier = Modifier
                             .weight(1f)
                             .testTag("dashboard_kpi_food_payments")
@@ -1407,7 +1460,7 @@ fun AdminDashboardOverview(
                 }
                 if (displayDailyBillsPoisha > 0L || data.dailyItemizedCustomersCount > 0) {
                     MessCard(
-                        onClick = { onNavigate(AdminSection.CUSTOMERS) },
+                        onClick = { onNavigate(AdminSection.DAILY_ENTRIES) },
                         containerColor = EmeraldLight.copy(alpha = 0.35f),
                         borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                         modifier = Modifier.testTag("dashboard_kpi_daily_bills")
@@ -1444,7 +1497,7 @@ fun AdminDashboardOverview(
         // Security Deposits Held (Isolated from Food Billing)
         item {
             MessCard(
-                onClick = { onNavigate(AdminSection.PAYMENTS) },
+                onClick = { onNavigate(AdminSection.REPORTS) },
                 containerColor = InfoLight.copy(alpha = 0.45f),
                 borderColor = SemanticInfo.copy(alpha = 0.35f)
             ) {
@@ -1523,7 +1576,7 @@ fun AdminDashboardOverview(
             SectionHeader(
                 title = "${tr("Payments & Deposits", "পেমেন্ট ও জামানত", isBangla)} • $periodScopeLabel",
                 actionLabel = tr("View All", "সব দেখুন", isBangla),
-                onActionClick = { onNavigate(AdminSection.PAYMENTS) }
+                onActionClick = { onNavigate(AdminSection.REPORTS) }
             )
         }
         if (recentPayments.isEmpty()) {
@@ -1538,7 +1591,13 @@ fun AdminDashboardOverview(
                 val isDeposit = !BillingCalculator.isFoodBillPayment(p)
                 val linkedCustomer = data.customerById(p.customerId ?: p.userId)
                 MessCard(
-                    onClick = { onNavigate(AdminSection.PAYMENTS) },
+                    onClick = {
+                        if (linkedCustomer != null) {
+                            onOpenCustomerDetail(linkedCustomer.id)
+                        } else {
+                            onNavigate(AdminSection.REPORTS)
+                        }
+                    },
                     containerColor = if (isDeposit) InfoLight.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surface,
                     borderColor = if (isDeposit) SemanticInfo.copy(alpha = 0.3f) else MaterialTheme.colorScheme.outline
                 ) {

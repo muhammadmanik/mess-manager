@@ -285,6 +285,8 @@ class CustomersPeriodFilteringTest {
             }
         }
 
+        composeRule.onNodeWithTag("customers_lazy_column")
+            .performScrollToNode(hasTestTag("customer_card_c_snap"))
         composeRule.onNodeWithTag("customer_card_package_c_snap", useUnmergedTree = true)
             .assertIsDisplayed()
             .assert(hasAnyChild(hasText("3 Meals Per Day")))
@@ -553,6 +555,8 @@ class CustomersPeriodFilteringTest {
         composeRule.onNodeWithTag("older_month_option_2028-05").performClick()
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("customers_lazy_column")
+            .performScrollToNode(hasTestTag("customers_empty_period_state"))
         composeRule.onNodeWithTag("customers_empty_period_state").assertIsDisplayed()
         composeRule.onNodeWithText("No customers have accounting records for May 2028.", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("customer_card_c_2031_active").assertDoesNotExist()

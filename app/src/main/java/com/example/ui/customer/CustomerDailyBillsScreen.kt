@@ -79,6 +79,8 @@ import com.example.ui.components.SelectedDraftItemsCard
 import com.example.ui.components.SharedMonthSelectorBar
 import com.example.ui.components.SharedOlderMonthSelectorDialog
 import com.example.ui.components.partitionMonthsForSelector
+import com.example.ui.admin.BillEntryDateHeaderRow
+import com.example.ui.admin.buildDescendingDatesForPeriod
 import com.example.ui.theme.EmeraldBg
 import com.example.ui.theme.EmeraldLight
 import com.example.ui.theme.InfoLight
@@ -90,6 +92,38 @@ import com.example.util.BillingCalculator
 import com.example.util.MessLabels
 import com.example.util.tr
 import java.util.UUID
+
+@Composable
+fun MealPeriodFilterChipRow(
+    selectedMeal: String,
+    onSelectMeal: (String) -> Unit,
+    isBangla: Boolean,
+    testTagPrefix: String = "meal_filter"
+) {
+    val options = listOf("all", "breakfast", "lunch", "dinner")
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(options) { slot ->
+            val label = if (slot == "all") {
+                tr("All", "সব", isBangla)
+            } else {
+                MessLabels.mealType(slot, isBangla)
+            }
+            FilterChip(
+                selected = selectedMeal == slot,
+                onClick = { onSelectMeal(slot) },
+                label = { Text(label) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = InfoLight,
+                    selectedLabelColor = SecondaryCyan
+                ),
+                modifier = Modifier.testTag("${testTagPrefix}_$slot")
+            )
+        }
+    }
+}
 
 @Composable
 fun CustomerDailyBillsScreen(
@@ -134,8 +168,27 @@ fun CustomerDailyBillsScreen(
         }
     }
 
-    val scopedBills = remember(activeBills, isShowAll, effectiveMonth) {
+    var selectedMealFilter by remember { mutableStateOf("all") }
+
+    val periodScopedBills = remember(activeBills, isShowAll, effectiveMonth) {
         if (isShowAll) activeBills else activeBills.filter { it.billingMonth == effectiveMonth }
+    }
+    val scopedBills = remember(periodScopedBills, selectedMealFilter) {
+        if (selectedMealFilter == "all") {
+            periodScopedBills
+        } else {
+            periodScopedBills.filter { it.normalizedMealType().equals(selectedMealFilter, ignoreCase = true) }
+        }
+    }
+    val groupedDates = remember(scopedBills, periodScopedBills, isShowAll, effectiveMonth, data.currentReferenceToday) {
+        val byDate = scopedBills.groupBy { it.billDate }
+        val dates = buildDescendingDatesForPeriod(
+            isAllTime = isShowAll,
+            selectedMonth = effectiveMonth,
+            existingDates = periodScopedBills.map { it.billDate },
+            referenceTodayDate = data.currentReferenceToday
+        )
+        dates.map { dateIso -> dateIso to (byDate[dateIso].orEmpty()) }
     }
 
     val totalAmountPoisha = remember(scopedBills) {
@@ -291,32 +344,45 @@ fun CustomerDailyBillsScreen(
             }
         }
 
-        if (scopedBills.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    title = if (isShowAll) {
-                        tr("No daily bills yet", "এখনো কোনো দৈনিক বিল নেই", isBangla)
-                    } else {
-                        tr("No daily bills in $periodLabel", "$periodLabel-এ কোনো দৈনিক বিল নেই", isBangla)
-                    },
-                    subtitle = tr(
-                        "Tap \"Add Bill\" above to record the food items you ate.",
-                        "প্রতিদিন যে খাবার খাবেন তা লিখতে ওপরের \"বিল যোগ করুন\" বাটনে ট্যাপ করুন।",
-                        isBangla
-                    )
+        item {
+            MealPeriodFilterChipRow(
+                selectedMeal = selectedMealFilter,
+                onSelectMeal = { selectedMealFilter = it },
+                isBangla = isBangla,
+                testTagPrefix = "daily_bills_meal_filter"
+            )
+        }
+
+        groupedDates.forEach { (dateIso, dayBills) ->
+            val dayTotal = dayBills.sumOf { it.effectiveGrandTotalPoisha() }
+            item(key = "daily_date_hdr_$dateIso") {
+                BillEntryDateHeaderRow(
+                    dateIso = dateIso,
+                    entryCount = dayBills.size,
+                    totalPoisha = dayTotal,
+                    isBangla = isBangla
                 )
             }
-        } else {
-            items(scopedBills, key = { it.id }) { bill ->
-                val isMonthLocked = data.billingCycles.any { it.billingMonth == bill.billingMonth && it.locked }
-                DailyBillEntryCard(
-                    bill = bill,
-                    isBangla = isBangla,
-                    canModify = !readOnly && !isMonthLocked && customer.status == "active",
-                    onCardClick = { viewingBill = bill },
-                    onEditClick = { onEditBillClick(bill) },
-                    onDeleteClick = { onDeleteBillClick(bill) }
-                )
+            if (dayBills.isEmpty()) {
+                item(key = "daily_date_empty_$dateIso") {
+                    Text(
+                        text = tr("No entries", "কোনো এন্ট্রি নেই", isBangla),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                    )
+                }
+            } else {
+                items(dayBills, key = { it.id }) { bill ->
+                    DailyBillEntryCard(
+                        bill = bill,
+                        isBangla = isBangla,
+                        canModify = false,
+                        onCardClick = { viewingBill = bill },
+                        onEditClick = { onEditBillClick(bill) },
+                        onDeleteClick = { onDeleteBillClick(bill) }
+                    )
+                }
             }
         }
     }
@@ -339,11 +405,10 @@ fun CustomerDailyBillsScreen(
     }
 
     viewingBill?.let { detailBill ->
-        val isMonthLocked = data.billingCycles.any { it.billingMonth == detailBill.billingMonth && it.locked }
         DailyBillDetailDialog(
             bill = detailBill,
             isBangla = isBangla,
-            canModify = !readOnly && !isMonthLocked && customer.status == "active",
+            canModify = false,
             onDismiss = { viewingBill = null },
             onEdit = {
                 viewingBill = null
@@ -377,7 +442,7 @@ fun DailyBillEntryCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = BillingCalculator.formatDisplayDate(bill.billDate),
+                    text = "${BillingCalculator.formatDisplayDate(bill.billDate)} • ${MessLabels.mealType(bill.normalizedMealType(), isBangla)}",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -489,7 +554,7 @@ fun DailyBillDetailDialog(
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(tr("Daily Bill Details", "দৈনিক বিলের বিস্তারিত", isBangla))
                 Text(
-                    text = BillingCalculator.formatDisplayDate(bill.billDate),
+                    text = "${BillingCalculator.formatDisplayDate(bill.billDate)} • ${MessLabels.mealType(bill.normalizedMealType(), isBangla)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -590,6 +655,7 @@ fun DailyBillEditorDialog(
     submissionError: String? = null,
     onClearError: () -> Unit = {},
     onDismiss: () -> Unit,
+    onMealTypeSelected: ((String) -> Unit)? = null,
     onSubmit: (billDate: String, items: List<ExtraFoodDraftItem>, note: String?, submissionToken: String) -> Unit
 ) {
     val initialEditedItems = remember(editingBill) {
@@ -607,6 +673,9 @@ fun DailyBillEditorDialog(
 
     var billDate by remember(editingBill) {
         mutableStateOf(editingBill?.billDate?.takeIf { BillingCalculator.isValidIsoDate(it) } ?: BillingCalculator.todayDate())
+    }
+    var mealType by remember(editingBill) {
+        mutableStateOf(editingBill?.normalizedMealType() ?: "breakfast")
     }
     var entryMode by remember(editingBill) { mutableStateOf("recent") }
     var searchQuery by remember { mutableStateOf("") }
@@ -769,6 +838,35 @@ fun DailyBillEditorDialog(
                             isBangla = isBangla,
                             testTagPrefix = "daily_bill_date"
                         )
+                    }
+
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = tr("Meal Period", "খাবারের সময়", isBangla),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(listOf("breakfast", "lunch", "dinner")) { slot ->
+                                    FilterChip(
+                                        selected = mealType == slot,
+                                        onClick = {
+                                            if (!isSubmitting) {
+                                                mealType = slot
+                                                onMealTypeSelected?.invoke(slot)
+                                            }
+                                        },
+                                        label = { Text(MessLabels.mealType(slot, isBangla)) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = InfoLight,
+                                            selectedLabelColor = SecondaryCyan
+                                        ),
+                                        modifier = Modifier.testTag("daily_bill_meal_slot_$slot")
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     item {
@@ -1074,6 +1172,7 @@ fun DailyBillEditorDialog(
                         return@Button
                     }
                     validationError = null
+                    onMealTypeSelected?.invoke(mealType)
                     onSubmit(billDate, finalItems, note.trim().takeIf { it.isNotBlank() }, submissionToken)
                 },
                 enabled = !isSubmitting,

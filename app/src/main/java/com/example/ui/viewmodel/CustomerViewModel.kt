@@ -17,6 +17,7 @@ import com.example.data.model.ExtraFoodEntry
 import com.example.data.model.ExtraFoodItem
 import com.example.data.model.MealPackage
 import com.example.data.model.MessSettings
+import com.example.data.model.NameChangeRequest
 import com.example.data.model.PaymentAccountsConfig
 import com.example.data.model.PaymentRecord
 import com.example.data.model.RecentCustomItem
@@ -56,6 +57,7 @@ data class CustomerDashboardData(
     val extraFoodEntries: List<ExtraFoodEntry> = emptyList(),
     val dailyBills: List<DailyBill> = emptyList(),
     val absenceRequests: List<AbsenceRequest> = emptyList(),
+    val nameChangeRequests: List<NameChangeRequest> = emptyList(),
     val billingCycles: List<BillingCycle> = emptyList(),
     val payments: List<PaymentRecord> = emptyList(),
     val securityDeposits: List<SecurityDeposit> = emptyList(),
@@ -358,7 +360,7 @@ class CustomerViewModel(
 
     private fun <T> kotlinx.coroutines.flow.Flow<T>.tagSource(source: String): kotlinx.coroutines.flow.Flow<T> =
         catch { error ->
-            if (error is CancellationException && error !is FirebaseFirestoreException) throw error
+            if (error is CancellationException) throw error
             throw TaggedStreamException(source, error)
         }
 
@@ -394,24 +396,38 @@ class CustomerViewModel(
 
     private val recentCustomItemsStream = repository.observeRecentCustomItems(currentUserId)
         .catch { error ->
-            if (error is CancellationException && error !is FirebaseFirestoreException) throw error
+            if (error is CancellationException) throw error
             emit(emptyList())
         }
 
     private val paymentAccountsStream = repository.observePaymentAccounts()
         .catch { error ->
-            if (error is CancellationException && error !is FirebaseFirestoreException) throw error
+            if (error is CancellationException) throw error
             emit(PaymentAccountsConfig())
         }
+
+    private val nameChangeRequestsStream = repository.observeNameChangeRequestsForUser(currentUserId)
+        .catch { error ->
+            if (error is CancellationException) throw error
+            emit(emptyList())
+        }
+
+    private val extrasStream = combine(
+        recentCustomItemsStream,
+        paymentAccountsStream,
+        nameChangeRequestsStream
+    ) { recentItems, paymentAccounts, nameChangeRequests ->
+        Triple(recentItems, paymentAccounts, nameChangeRequests)
+    }
 
     @Suppress("UNCHECKED_CAST")
     val uiState: StateFlow<UiState<CustomerDashboardData>> = combine(
         baseStream1,
         baseStream2,
         baseStream3,
-        recentCustomItemsStream,
-        paymentAccountsStream
-    ) { s1, s2, s3, recentItems, paymentAccounts ->
+        extrasStream
+    ) { s1, s2, s3, extras ->
+        val (recentItems, paymentAccounts, nameChangeRequests) = extras
         val cust = s1[1] as? CustomerProfile
         val requestedPeriod = s3[3] as DashboardPeriod
         val today = BillingCalculator.todayDate()
@@ -476,6 +492,7 @@ class CustomerViewModel(
             extraFoodEntries = extraEntries,
             dailyBills = dailyBills,
             absenceRequests = absences,
+            nameChangeRequests = nameChangeRequests,
             billingCycles = bills,
             payments = payments,
             notifications = s2[4] as List<AppNotification>,
@@ -776,6 +793,7 @@ class CustomerViewModel(
         items: List<ExtraFoodDraftItem>,
         note: String?,
         submissionToken: String,
+        mealType: String = "breakfast",
         onDone: () -> Unit
     ) {
         if (_isSubmitting.value) return
@@ -787,6 +805,7 @@ class CustomerViewModel(
                 billDate = billDate,
                 items = items,
                 note = note,
+                mealType = mealType,
                 submissionToken = submissionToken
             )
             _isSubmitting.value = false
@@ -815,6 +834,7 @@ class CustomerViewModel(
         billDate: String,
         items: List<ExtraFoodDraftItem>,
         note: String?,
+        mealType: String = bill.normalizedMealType(),
         onDone: () -> Unit
     ) {
         if (_isSubmitting.value) return
@@ -826,7 +846,8 @@ class CustomerViewModel(
                 bill = bill,
                 billDate = billDate,
                 items = items,
-                note = note
+                note = note,
+                mealType = mealType
             )
             _isSubmitting.value = false
             res.onSuccess {
@@ -1043,6 +1064,76 @@ class CustomerViewModel(
                 onDone()
             }.onFailure { err ->
                 _actionMessage.value = err.localizedMessage ?: if (currentIsBangla) "অনুপস্থিতির আবেদন পাঠাতে ব্যর্থ হয়েছে" else "Failed to submit absence request"
+            }
+        }
+    }
+
+    fun submitAdditionalSecurityDeposit(
+        customer: CustomerProfile,
+        amountPoisha: Long,
+        paymentMethod: String,
+        senderOrAccount: String?,
+        paymentDate: String,
+        notes: String?,
+        onDone: () -> Unit
+    ) {
+        if (_isSubmitting.value) return
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            val res = repository.submitAdditionalSecurityDeposit(
+                customer = customer,
+                amountPoisha = amountPoisha,
+                paymentMethod = paymentMethod,
+                senderOrAccount = senderOrAccount,
+                paymentDate = paymentDate,
+                notes = notes
+            )
+            _isSubmitting.value = false
+            res.onSuccess {
+                _actionMessage.value = if (currentIsBangla) {
+                    "অতিরিক্ত জামানতের (${BillingCalculator.formatBdt(amountPoisha)}) অনুরোধ পাঠানো হয়েছে"
+                } else {
+                    "Additional deposit request (${BillingCalculator.formatBdt(amountPoisha)}) submitted for approval"
+                }
+                onDone()
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: if (currentIsBangla) {
+                    "অতিরিক্ত জামানতের অনুরোধ পাঠানো যায়নি"
+                } else {
+                    "Failed to submit additional deposit request"
+                }
+            }
+        }
+    }
+
+    fun submitNameChangeRequest(
+        customer: CustomerProfile,
+        requestedName: String,
+        reason: String?,
+        onDone: () -> Unit
+    ) {
+        if (_isSubmitting.value) return
+        viewModelScope.launch {
+            _isSubmitting.value = true
+            val res = repository.submitNameChangeRequest(
+                customer = customer,
+                requestedName = requestedName,
+                reason = reason
+            )
+            _isSubmitting.value = false
+            res.onSuccess {
+                _actionMessage.value = if (currentIsBangla) {
+                    "নাম পরিবর্তনের অনুরোধ অ্যাডমিনের কাছে পাঠানো হয়েছে"
+                } else {
+                    "Name change request sent to Admin for approval"
+                }
+                onDone()
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: if (currentIsBangla) {
+                    "নাম পরিবর্তনের অনুরোধ পাঠানো যায়নি"
+                } else {
+                    "Failed to submit name change request"
+                }
             }
         }
     }

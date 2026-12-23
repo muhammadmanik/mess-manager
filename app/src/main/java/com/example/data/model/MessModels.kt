@@ -725,6 +725,7 @@ data class DailyBill(
     val customerName: String = "",
     val billingMonth: String = "",
     val billDate: String = "",
+    val mealType: String = "breakfast", // "breakfast" | "lunch" | "dinner"
     val items: List<DailyBillLineItem> = emptyList(),
     val itemCount: Long = 0L,
     val grandTotalPoisha: Long = 0L,
@@ -736,6 +737,12 @@ data class DailyBill(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun effectiveCustomerId(): String = customerId?.takeIf { it.isNotBlank() } ?: userId
+
+    fun normalizedMealType(): String = when (mealType.trim().lowercase()) {
+        "lunch" -> "lunch"
+        "dinner" -> "dinner"
+        else -> "breakfast"
+    }
 
     fun effectiveItemCount(): Long = if (itemCount > 0L) itemCount else items.size.toLong()
 
@@ -750,6 +757,7 @@ data class DailyBill(
         "customerName" to customerName,
         "billingMonth" to billingMonth,
         "billDate" to billDate,
+        "mealType" to normalizedMealType(),
         "items" to items.map { it.toMap() },
         "itemCount" to items.size.toLong(),
         "grandTotalPoisha" to effectiveGrandTotalPoisha(),
@@ -796,6 +804,35 @@ data class AbsenceRequest(
         "deductionPoisha" to deductionPoisha,
         "status" to status,
         "reviewedBy" to reviewedBy,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    ).filterValues { it != null }.mapValues { it.value!! }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class NameChangeRequest(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val customerId: String = "",
+    val currentName: String = "",
+    val requestedName: String = "",
+    val reason: String? = null,
+    val status: String = "pending", // "pending" | "approved" | "rejected"
+    val reviewedBy: String? = null,
+    val rejectionReason: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(): Map<String, Any> = mapOf(
+        "userId" to userId,
+        "customerId" to customerId,
+        "currentName" to currentName.trim().take(100),
+        "requestedName" to requestedName.trim().take(100),
+        "reason" to reason?.trim()?.take(250)?.takeIf { it.isNotEmpty() },
+        "status" to status,
+        "reviewedBy" to reviewedBy,
+        "rejectionReason" to rejectionReason,
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp()
     ).filterValues { it != null }.mapValues { it.value!! }
@@ -985,15 +1022,34 @@ data class MessSettings(
     val messName: String = "Dhaka Smart Mess",
     val address: String = "Mirpur-10, Dhaka, Bangladesh",
     val phone: String = "01700-000000",
+    val contactOwnerName: String = "",
+    val selectedContactAdminUid: String = "",
+    val selectedContactAdminName: String = "",
+    val selectedContactAdminRole: String = "",
+    val selectedContactAdminPhone: String = "",
     val absenceMode: String = "full_day",
     val defaultDaysInMonth: Long = 30L,
     val accountingStartMonth: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    fun effectiveContactName(): String =
+        selectedContactAdminName.trim().ifBlank { contactOwnerName.trim() }
+
+    fun effectiveContactPhone(): String =
+        selectedContactAdminPhone.trim().ifBlank { phone.trim() }
+
+    fun effectiveContactRole(): String =
+        selectedContactAdminRole.trim()
+
     fun toCreateMap(): Map<String, Any> = mapOf(
-        "messName" to messName,
-        "address" to address,
-        "phone" to phone,
+        "messName" to messName.trim().take(100),
+        "address" to address.trim().take(200),
+        "phone" to phone.trim().take(30),
+        "contactOwnerName" to contactOwnerName.trim().take(100),
+        "selectedContactAdminUid" to selectedContactAdminUid.trim().take(128),
+        "selectedContactAdminName" to selectedContactAdminName.trim().take(100),
+        "selectedContactAdminRole" to selectedContactAdminRole.trim().take(40),
+        "selectedContactAdminPhone" to selectedContactAdminPhone.trim().take(30),
         "absenceMode" to absenceMode,
         "defaultDaysInMonth" to defaultDaysInMonth,
         "updatedAt" to FieldValue.serverTimestamp()

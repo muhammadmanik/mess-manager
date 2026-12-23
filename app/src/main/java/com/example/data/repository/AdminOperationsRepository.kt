@@ -20,6 +20,7 @@ import com.example.data.model.ExtraFoodEntry
 import com.example.data.model.ExtraFoodItem
 import com.example.data.model.MealPackage
 import com.example.data.model.MessSettings
+import com.example.data.model.NameChangeRequest
 import com.example.data.model.PaymentAccountsConfig
 import com.example.data.model.PaymentRecord
 import com.example.data.model.RefundRecord
@@ -211,6 +212,21 @@ class AdminOperationsRepository(
                         .sortedByDescending { it.paymentDate }
                 }
                 .catch { e -> logFlowError(e, OperationType.LIST, "payments", uid); throw e }
+        )
+    }
+
+    fun observeAllNameChangeRequests(): Flow<List<NameChangeRequest>> = flow {
+        val uid = requireAdminUid()
+        emitAll(
+            db.collection("name_change_requests").snapshots()
+                .map { snap ->
+                    snap.toObjects(NameChangeRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedWith(
+                            compareBy<NameChangeRequest> { if (it.status.equals("pending", ignoreCase = true)) 0 else 1 }
+                                .thenByDescending { it.createdAt?.seconds ?: 0L }
+                        )
+                }
+                .catch { e -> logFlowError(e, OperationType.LIST, "name_change_requests", uid); throw e }
         )
     }
 
@@ -1459,6 +1475,7 @@ class AdminOperationsRepository(
         billDate: String,
         items: List<ExtraFoodDraftItem>,
         note: String?,
+        mealType: String = "breakfast",
         submissionToken: String = System.currentTimeMillis().toString()
     ): Result<Unit> {
         val cleanToken = submissionToken
@@ -1497,6 +1514,11 @@ class AdminOperationsRepository(
             val grandTotal = lineItems.sumOf { it.subtotalPoisha }
             require(grandTotal in 100L..100_000_000L) { "Total bill must be at least ৳1." }
 
+            val normalizedMeal = when (mealType.trim().lowercase()) {
+                "lunch" -> "lunch"
+                "dinner" -> "dinner"
+                else -> "breakfast"
+            }
             val billingMonth = billDate.take(7)
             val cleanNote = note?.trim()?.takeIf { it.isNotEmpty() }?.take(250)
             val bill = DailyBill(
@@ -1505,6 +1527,7 @@ class AdminOperationsRepository(
                 customerName = customer.fullName.trim().ifBlank { "Member" }.take(100),
                 billingMonth = billingMonth,
                 billDate = billDate,
+                mealType = normalizedMeal,
                 items = lineItems,
                 itemCount = lineItems.size.toLong(),
                 grandTotalPoisha = grandTotal,
@@ -1548,7 +1571,8 @@ class AdminOperationsRepository(
         bill: DailyBill,
         billDate: String,
         items: List<ExtraFoodDraftItem>,
-        note: String?
+        note: String?,
+        mealType: String = bill.normalizedMealType()
     ): Result<Unit> {
         val docRef = db.collection("daily_bills").document(bill.id)
         return try {
@@ -1577,6 +1601,11 @@ class AdminOperationsRepository(
             val grandTotal = lineItems.sumOf { it.subtotalPoisha }
             require(grandTotal in 100L..100_000_000L) { "Total bill must be at least ৳1." }
 
+            val normalizedMeal = when (mealType.trim().lowercase()) {
+                "lunch" -> "lunch"
+                "dinner" -> "dinner"
+                else -> "breakfast"
+            }
             val newMonth = billDate.take(7)
             val cleanNote = note?.trim()?.takeIf { it.isNotEmpty() }?.take(250)
             docRef.update(
@@ -1584,6 +1613,7 @@ class AdminOperationsRepository(
                     "customerName" to customer.fullName.trim().ifBlank { "Member" }.take(100),
                     "billDate" to billDate,
                     "billingMonth" to newMonth,
+                    "mealType" to normalizedMeal,
                     "items" to lineItems.map { it.toMap() },
                     "itemCount" to lineItems.size.toLong(),
                     "grandTotalPoisha" to grandTotal,
@@ -2651,6 +2681,84 @@ class AdminOperationsRepository(
         }
     }
 
+    suspend fun updateAbsenceRequestAdmin(
+        existing: AbsenceRequest,
+        startDate: String,
+        endDate: String,
+        daysCount: Long,
+        absenceType: String,
+        mealsSkippedCount: Long,
+        reason: String?,
+        status: String,
+        settings: MessSettings,
+        customerPackagePricePoisha: Long,
+        mealsPerDay: Int,
+        fixedAbsenceDeductionPerDayPoisha: Long? = null
+    ): Result<Unit> {
+        val docRef = db.collection("absence_requests").document(existing.id)
+        return try {
+            val adminUid = requireAdminUid()
+            require(BillingCalculator.isValidIsoDate(startDate) && BillingCalculator.isValidIsoDate(endDate)) {
+                "Invalid date (YYYY-MM-DD)"
+            }
+            require(daysCount in 1L..31L) { "Days must be between 1 and 31" }
+            require(mealsSkippedCount in 1L..93L) { "Meals skipped must be between 1 and 93" }
+            require(absenceType in listOf("full_day", "meal_wise")) { "Invalid absence type" }
+            require(status in listOf("pending", "approved", "rejected")) { "Invalid status" }
+
+            val newBillingMonth = startDate.substring(0, 7)
+            val deduction = if (status == "approved") {
+                BillingCalculator.calculateAbsenceDeductionPoisha(
+                    packagePricePoisha = customerPackagePricePoisha,
+                    daysInMonth = settings.defaultDaysInMonth.toInt(),
+                    mealsPerDay = mealsPerDay,
+                    absenceType = absenceType,
+                    daysCount = daysCount.toInt(),
+                    mealsSkippedCount = mealsSkippedCount.toInt(),
+                    fixedAbsenceDeductionPerDayPoisha = fixedAbsenceDeductionPerDayPoisha
+                )
+            } else {
+                0L
+            }
+
+            val updates = mutableMapOf<String, Any>(
+                "billingMonth" to newBillingMonth,
+                "startDate" to startDate,
+                "endDate" to endDate,
+                "daysCount" to daysCount,
+                "absenceType" to absenceType,
+                "mealsSkippedCount" to mealsSkippedCount,
+                "reason" to (reason?.trim()?.take(300) ?: ""),
+                "deductionPoisha" to deduction,
+                "status" to status,
+                "reviewedBy" to adminUid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.update(updates).await()
+
+            val formattedStart = BillingCalculator.formatDisplayDate(startDate)
+            val formattedEnd = BillingCalculator.formatDisplayDate(endDate)
+            logAudit(
+                action = "ABSENCE_UPDATED",
+                entityType = "absence_request",
+                entityId = existing.id,
+                summary = "Updated absence for ${existing.customerName} ($formattedStart -> $formattedEnd): status=$status, days=$daysCount, deduction=${BillingCalculator.formatBdt(deduction)}",
+                customerId = existing.customerId
+            )
+
+            refreshUnlockedBill(existing.customerId, newBillingMonth)
+            if (existing.billingMonth.isNotBlank() && existing.billingMonth != newBillingMonth) {
+                refreshUnlockedBill(existing.customerId, existing.billingMonth)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun recordDirectPaymentAdmin(
         customer: CustomerProfile,
         billingMonth: String,
@@ -2736,15 +2844,97 @@ class AdminOperationsRepository(
         return try {
             val adminUid = requireAdminUid()
             val newStatus = if (verify) "verified" else "rejected"
-            docRef.update(
-                mapOf(
-                    "status" to newStatus,
-                    "verifiedBy" to adminUid,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val isAdditionalDeposit = payment.paymentType.equals("security_deposit", ignoreCase = true) &&
+                payment.id.startsWith("dep_add_")
+
+            if (verify && isAdditionalDeposit) {
+                val custRef = db.collection("customers").document(payment.customerId)
+                val depRef = db.collection("security_deposits").document(payment.customerId)
+                db.runTransaction { tx ->
+                    val paySnap = tx.get(docRef)
+                    val currentStatus = paySnap.getString("status").orEmpty()
+                    if (currentStatus == "verified") return@runTransaction
+                    val custSnap = tx.get(custRef)
+                    val depSnap = tx.get(depRef)
+                    val currentDep = depSnap.getLong("originalAmountPoisha")
+                        ?: custSnap.getLong("securityDepositPoisha")
+                        ?: custSnap.getLong("initialAdvanceAmountPoisha")
+                        ?: 0L
+                    val currentRefunded = depSnap.getLong("refundedAmountPoisha")
+                        ?: custSnap.getLong("securityDepositRefundedPoisha")
+                        ?: 0L
+                    val updatedOriginal = currentDep + payment.amountPoisha
+                    val updatedRemaining = (updatedOriginal - currentRefunded).coerceAtLeast(0L)
+                    val updatedStatus = if (updatedRemaining > 0L) {
+                        if (currentRefunded > 0L) "partially_refunded" else "held"
+                    } else "refunded"
+
+                    tx.update(
+                        docRef,
+                        mapOf(
+                            "status" to "verified",
+                            "verifiedBy" to adminUid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    if (depSnap.exists()) {
+                        tx.update(
+                            depRef,
+                            mapOf(
+                                "originalAmountPoisha" to updatedOriginal,
+                                "remainingAmountPoisha" to updatedRemaining,
+                                "depositDate" to payment.paymentDate,
+                                "status" to updatedStatus,
+                                "approvalStatus" to "approved",
+                                "reviewedBy" to adminUid,
+                                "reviewedAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    } else {
+                        val depRecord = SecurityDeposit(
+                            userId = payment.userId,
+                            customerId = payment.customerId,
+                            customerName = payment.customerName,
+                            originalAmountPoisha = updatedOriginal,
+                            refundedAmountPoisha = currentRefunded,
+                            remainingAmountPoisha = updatedRemaining,
+                            depositDate = payment.paymentDate,
+                            mealStartingDate = custSnap.getString("mealStartingDate") ?: payment.paymentDate,
+                            paymentMethod = payment.paymentMethod,
+                            senderNumber = payment.senderNumber,
+                            senderAccount = payment.senderAccount,
+                            status = updatedStatus,
+                            approvalStatus = "approved",
+                            reviewedBy = adminUid
+                        )
+                        tx.set(depRef, depRecord.toCreateMap())
+                    }
+                    if (custSnap.exists()) {
+                        tx.update(
+                            custRef,
+                            mapOf(
+                                "securityDepositPoisha" to updatedOriginal,
+                                "securityDepositDate" to payment.paymentDate,
+                                "securityDepositStatus" to updatedStatus,
+                                "depositRequestStatus" to "approved",
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }.await()
+            } else {
+                docRef.update(
+                    mapOf(
+                        "status" to newStatus,
+                        "verifiedBy" to adminUid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
             logAudit(
-                action = "PAYMENT_${newStatus.uppercase()}",
+                action = if (isAdditionalDeposit) "ADDITIONAL_DEPOSIT_${newStatus.uppercase()}" else "PAYMENT_${newStatus.uppercase()}",
                 entityType = "payment",
                 entityId = payment.id,
                 summary = "${payment.customerName}: ${BillingCalculator.formatBdt(payment.amountPoisha)} -> $newStatus",
@@ -2752,18 +2942,389 @@ class AdminOperationsRepository(
             )
             sendCustomerNotification(
                 userId = payment.userId,
-                title = if (verify) "Payment Verified" else "Payment Rejected",
-                titleBn = if (verify) "পেমেন্ট নিশ্চিত হয়েছে" else "পেমেন্ট বাতিল হয়েছে",
+                title = when {
+                    isAdditionalDeposit && verify -> "Additional Deposit Approved"
+                    isAdditionalDeposit && !verify -> "Additional Deposit Rejected"
+                    verify -> "Payment Verified"
+                    else -> "Payment Rejected"
+                },
+                titleBn = when {
+                    isAdditionalDeposit && verify -> "অতিরিক্ত জামানত অনুমোদিত হয়েছে"
+                    isAdditionalDeposit && !verify -> "অতিরিক্ত জামানত বাতিল হয়েছে"
+                    verify -> "পেমেন্ট নিশ্চিত হয়েছে"
+                    else -> "পেমেন্ট বাতিল হয়েছে"
+                },
                 message = "${BillingCalculator.formatBdt(payment.amountPoisha)} (${payment.billingMonth}) was $newStatus.",
                 messageBn = "${payment.billingMonth} এর ${BillingCalculator.formatBdt(payment.amountPoisha)} পেমেন্ট $newStatus হয়েছে।",
-                category = "payment"
+                category = if (isAdditionalDeposit) "deposit" else "payment"
             )
-            refreshUnlockedBill(payment.customerId, payment.billingMonth)
+            if (!isAdditionalDeposit) {
+                refreshUnlockedBill(payment.customerId, payment.billingMonth)
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addSecurityDepositAdmin(
+        customer: CustomerProfile,
+        amountPoisha: Long,
+        paymentMethod: String,
+        senderOrAccount: String?,
+        paymentDate: String,
+        notes: String?
+    ): Result<Unit> {
+        val paymentId = "dep_add_admin_${customer.id}_${System.currentTimeMillis()}"
+        val payRef = db.collection("payments").document(paymentId)
+        val custRef = db.collection("customers").document(customer.id)
+        val depRef = db.collection("security_deposits").document(customer.id)
+        return try {
+            val adminUid = requireAdminUid()
+            require(amountPoisha in 100L..100_000_000L) { "Amount must be at least ৳1." }
+            require(BillingCalculator.isValidIsoDate(paymentDate)) { "Invalid date format (YYYY-MM-DD)." }
+            val normalizedMethod = paymentMethod.trim().lowercase()
+            require(normalizedMethod in setOf("cash", "bkash", "nagad", "rocket", "bank_transfer", "other")) {
+                "Invalid payment method."
+            }
+            val cleanSender = senderOrAccount?.trim()?.takeIf { it.isNotEmpty() }
+            if (MessLabels.paymentSenderSpec(normalizedMethod).requiresSender) {
+                require(MessLabels.isValidPaymentSender(normalizedMethod, cleanSender.orEmpty())) {
+                    "Enter a valid sender number or account."
+                }
+            }
+            val resolvedSenderNumber = if (normalizedMethod in setOf("bkash", "nagad", "rocket")) cleanSender?.take(60) else null
+            val resolvedSenderAccount = if (normalizedMethod == "bank_transfer") cleanSender?.take(100) else null
+            val cleanNotes = notes?.trim()?.takeIf { it.isNotEmpty() }?.take(300)
+
+            db.runTransaction { tx ->
+                val custSnap = tx.get(custRef)
+                val depSnap = tx.get(depRef)
+                val currentOriginal = depSnap.getLong("originalAmountPoisha")
+                    ?: custSnap.getLong("securityDepositPoisha")
+                    ?: custSnap.getLong("initialAdvanceAmountPoisha")
+                    ?: 0L
+                val currentRefunded = depSnap.getLong("refundedAmountPoisha")
+                    ?: custSnap.getLong("securityDepositRefundedPoisha")
+                    ?: 0L
+                val updatedOriginal = currentOriginal + amountPoisha
+                val updatedRemaining = (updatedOriginal - currentRefunded).coerceAtLeast(0L)
+                val updatedStatus = if (updatedRemaining > 0L) {
+                    if (currentRefunded > 0L) "partially_refunded" else "held"
+                } else "refunded"
+
+                val payment = PaymentRecord(
+                    userId = customer.userId,
+                    customerId = customer.id,
+                    customerName = customer.fullName.trim().ifBlank { "Member" }.take(100),
+                    billingMonth = paymentDate.take(7),
+                    amountPoisha = amountPoisha,
+                    paymentMethod = normalizedMethod,
+                    paymentType = "security_deposit",
+                    senderNumber = resolvedSenderNumber,
+                    senderAccount = resolvedSenderAccount,
+                    paymentDate = paymentDate,
+                    notes = cleanNotes,
+                    status = "verified",
+                    verifiedBy = adminUid
+                )
+                tx.set(payRef, payment.toCreateMap())
+                if (depSnap.exists()) {
+                    tx.update(
+                        depRef,
+                        mapOf(
+                            "originalAmountPoisha" to updatedOriginal,
+                            "remainingAmountPoisha" to updatedRemaining,
+                            "depositDate" to paymentDate,
+                            "status" to updatedStatus,
+                            "approvalStatus" to "approved",
+                            "reviewedBy" to adminUid,
+                            "reviewedAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    val dep = SecurityDeposit(
+                        userId = customer.userId,
+                        customerId = customer.id,
+                        customerName = customer.fullName,
+                        originalAmountPoisha = updatedOriginal,
+                        refundedAmountPoisha = currentRefunded,
+                        remainingAmountPoisha = updatedRemaining,
+                        depositDate = paymentDate,
+                        mealStartingDate = customer.mealStartingDate.ifBlank { paymentDate },
+                        paymentMethod = normalizedMethod,
+                        senderNumber = resolvedSenderNumber,
+                        senderAccount = resolvedSenderAccount,
+                        status = updatedStatus,
+                        notes = cleanNotes,
+                        approvalStatus = "approved",
+                        reviewedBy = adminUid
+                    )
+                    tx.set(depRef, dep.toCreateMap())
+                }
+                if (custSnap.exists()) {
+                    tx.update(
+                        custRef,
+                        mapOf(
+                            "securityDepositPoisha" to updatedOriginal,
+                            "securityDepositDate" to paymentDate,
+                            "securityDepositStatus" to updatedStatus,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }.await()
+
+            logAudit(
+                action = "ADDITIONAL_DEPOSIT_ADDED",
+                entityType = "security_deposit",
+                entityId = paymentId,
+                summary = "Admin added deposit ${BillingCalculator.formatBdt(amountPoisha)} for ${customer.fullName} ($normalizedMethod)",
+                customerId = customer.id
+            )
+            sendCustomerNotification(
+                userId = customer.userId,
+                title = "Security Deposit Added",
+                titleBn = "নতুন জামানত যোগ হয়েছে",
+                message = "Admin recorded an additional deposit of ${BillingCalculator.formatBdt(amountPoisha)} on ${BillingCalculator.formatDisplayDate(paymentDate)}.",
+                messageBn = "অ্যাডমিন ${BillingCalculator.formatDisplayDate(paymentDate)} তারিখে ${BillingCalculator.formatBdt(amountPoisha)} অতিরিক্ত জামানত যোগ করেছেন।",
+                category = "deposit"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, payRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePaymentAdmin(
+        payment: PaymentRecord,
+        amountPoisha: Long,
+        paymentDate: String,
+        billingMonth: String,
+        paymentMethod: String,
+        paymentType: String,
+        senderOrAccount: String?,
+        notes: String?,
+        status: String
+    ): Result<Unit> {
+        val docRef = db.collection("payments").document(payment.id)
+        return try {
+            val adminUid = requireAdminUid()
+            require(payment.id.isNotBlank()) { "Payment ID missing." }
+            require(amountPoisha in 100L..100_000_000L) { "Amount must be at least ৳1." }
+            require(BillingCalculator.isValidIsoDate(paymentDate)) { "Invalid date format (YYYY-MM-DD)." }
+            require(BillingCalculator.isValidBillingMonth(billingMonth)) { "Invalid billing month." }
+            val normalizedMethod = paymentMethod.trim().lowercase()
+            require(normalizedMethod in setOf("cash", "bkash", "nagad", "rocket", "bank_transfer", "other")) {
+                "Invalid payment method."
+            }
+            val normalizedType = paymentType.trim().lowercase()
+            require(normalizedType in setOf("advance", "partial", "full", "security_deposit")) {
+                "Invalid payment type."
+            }
+            val normalizedStatus = status.trim().lowercase()
+            require(normalizedStatus in setOf("pending", "verified", "rejected")) {
+                "Invalid payment status."
+            }
+            val cleanSender = senderOrAccount?.trim()?.takeIf { it.isNotEmpty() }
+            if (MessLabels.paymentSenderSpec(normalizedMethod).requiresSender && !cleanSender.isNullOrBlank()) {
+                require(MessLabels.isValidPaymentSender(normalizedMethod, cleanSender)) {
+                    "Enter a valid sender number or account."
+                }
+            }
+            val resolvedSenderNumber = if (normalizedMethod in setOf("bkash", "nagad", "rocket")) cleanSender?.take(60) else null
+            val resolvedSenderAccount = if (normalizedMethod == "bank_transfer") cleanSender?.take(100) else null
+            val cleanNotes = notes?.trim()?.takeIf { it.isNotEmpty() }?.take(300)
+
+            val wasVerifiedDeposit = payment.paymentType.equals("security_deposit", ignoreCase = true) &&
+                payment.status.equals("verified", ignoreCase = true)
+            val isVerifiedDeposit = normalizedType == "security_deposit" && normalizedStatus == "verified"
+
+            val deltaDeposit = when {
+                wasVerifiedDeposit && isVerifiedDeposit -> amountPoisha - payment.amountPoisha
+                !wasVerifiedDeposit && isVerifiedDeposit -> amountPoisha
+                wasVerifiedDeposit && !isVerifiedDeposit -> -payment.amountPoisha
+                else -> 0L
+            }
+
+            if (deltaDeposit != 0L && payment.customerId.isNotBlank()) {
+                val custRef = db.collection("customers").document(payment.customerId)
+                val depRef = db.collection("security_deposits").document(payment.customerId)
+                db.runTransaction { tx ->
+                    val custSnap = tx.get(custRef)
+                    val depSnap = tx.get(depRef)
+                    tx.update(
+                        docRef,
+                        mapOf(
+                            "amountPoisha" to amountPoisha,
+                            "paymentDate" to paymentDate,
+                            "billingMonth" to billingMonth,
+                            "paymentMethod" to normalizedMethod,
+                            "paymentType" to normalizedType,
+                            "senderNumber" to (resolvedSenderNumber ?: FieldValue.delete()),
+                            "senderAccount" to (resolvedSenderAccount ?: FieldValue.delete()),
+                            "notes" to (cleanNotes ?: FieldValue.delete()),
+                            "status" to normalizedStatus,
+                            "verifiedBy" to adminUid,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    val currentOriginal = depSnap.getLong("originalAmountPoisha")
+                        ?: custSnap.getLong("securityDepositPoisha")
+                        ?: 0L
+                    val currentRefunded = depSnap.getLong("refundedAmountPoisha")
+                        ?: custSnap.getLong("securityDepositRefundedPoisha")
+                        ?: 0L
+                    val updatedOriginal = (currentOriginal + deltaDeposit).coerceAtLeast(0L)
+                    val updatedRemaining = (updatedOriginal - currentRefunded).coerceAtLeast(0L)
+                    val updatedDepStatus = if (updatedRemaining > 0L) {
+                        if (currentRefunded > 0L) "partially_refunded" else "held"
+                    } else "refunded"
+                    if (depSnap.exists()) {
+                        tx.update(
+                            depRef,
+                            mapOf(
+                                "originalAmountPoisha" to updatedOriginal,
+                                "remainingAmountPoisha" to updatedRemaining,
+                                "status" to updatedDepStatus,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    if (custSnap.exists()) {
+                        tx.update(
+                            custRef,
+                            mapOf(
+                                "securityDepositPoisha" to updatedOriginal,
+                                "securityDepositStatus" to updatedDepStatus,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }.await()
+            } else {
+                docRef.update(
+                    mapOf(
+                        "amountPoisha" to amountPoisha,
+                        "paymentDate" to paymentDate,
+                        "billingMonth" to billingMonth,
+                        "paymentMethod" to normalizedMethod,
+                        "paymentType" to normalizedType,
+                        "senderNumber" to (resolvedSenderNumber ?: FieldValue.delete()),
+                        "senderAccount" to (resolvedSenderAccount ?: FieldValue.delete()),
+                        "notes" to (cleanNotes ?: FieldValue.delete()),
+                        "status" to normalizedStatus,
+                        "verifiedBy" to adminUid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            logAudit(
+                action = "PAYMENT_UPDATED",
+                entityType = "payment",
+                entityId = payment.id,
+                summary = "Updated payment for ${payment.customerName}: ${BillingCalculator.formatBdt(amountPoisha)} ($normalizedMethod, $normalizedType, $normalizedStatus)",
+                customerId = payment.customerId
+            )
+            if (payment.billingMonth.isNotBlank()) {
+                refreshUnlockedBill(payment.customerId, payment.billingMonth)
+            }
+            if (billingMonth != payment.billingMonth) {
+                refreshUnlockedBill(payment.customerId, billingMonth)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reviewNameChangeRequestAdmin(
+        request: NameChangeRequest,
+        approve: Boolean,
+        rejectionReason: String? = null
+    ): Result<Unit> {
+        val reqRef = db.collection("name_change_requests").document(request.id)
+        val custRef = db.collection("customers").document(request.customerId)
+        val userRef = db.collection("users").document(request.userId)
+        return try {
+            val adminUid = requireAdminUid()
+            require(request.id.isNotBlank()) { "Request not found." }
+            val newStatus = if (approve) "approved" else "rejected"
+            val cleanReason = rejectionReason?.trim()?.takeIf { it.isNotEmpty() }?.take(250)
+
+            db.runTransaction { tx ->
+                val custSnap = if (approve && request.customerId.isNotBlank()) tx.get(custRef) else null
+                val userSnap = if (approve && request.userId.isNotBlank()) tx.get(userRef) else null
+                val updates = mutableMapOf<String, Any>(
+                    "status" to newStatus,
+                    "reviewedBy" to adminUid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (!approve && cleanReason != null) {
+                    updates["rejectionReason"] = cleanReason
+                }
+                tx.update(reqRef, updates)
+                if (approve) {
+                    if (custSnap != null && custSnap.exists()) {
+                        tx.update(
+                            custRef,
+                            mapOf(
+                                "fullName" to request.requestedName.trim().take(100),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    if (userSnap != null && userSnap.exists()) {
+                        tx.update(
+                            userRef,
+                            mapOf(
+                                "fullName" to request.requestedName.trim().take(100),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+            }.await()
+
+            logAudit(
+                action = "NAME_CHANGE_${newStatus.uppercase()}",
+                entityType = "name_change_request",
+                entityId = request.id,
+                summary = "${request.currentName} -> ${request.requestedName} ($newStatus)",
+                customerId = request.customerId
+            )
+            sendCustomerNotification(
+                userId = request.userId,
+                title = if (approve) "Name Change Approved" else "Name Change Rejected",
+                titleBn = if (approve) "নাম পরিবর্তন অনুমোদিত হয়েছে" else "নাম পরিবর্তন বাতিল হয়েছে",
+                message = if (approve) {
+                    "Your profile name has been updated to ${request.requestedName}."
+                } else {
+                    "Your request to change name to ${request.requestedName} was rejected${cleanReason?.let { ": $it" } ?: "."}"
+                },
+                messageBn = if (approve) {
+                    "আপনার প্রোফাইল নাম পরিবর্তন করে ${request.requestedName} করা হয়েছে।"
+                } else {
+                    "আপনার নাম পরিবর্তন করে ${request.requestedName} করার অনুরোধ বাতিল হয়েছে${cleanReason?.let { ": $it" } ?: "।"}"
+                },
+                category = "customer"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, reqRef.path)
             Result.failure(e)
         }
     }
@@ -3332,18 +3893,39 @@ class AdminOperationsRepository(
         address: String,
         phone: String,
         absenceMode: String,
-        defaultDaysInMonth: Long
-    ): Result<Unit> {
+        defaultDaysInMonth: Long,
+        contactOwnerName: String = "",
+        selectedContactAdminUid: String = "",
+        selectedContactAdminName: String = "",
+        selectedContactAdminRole: String = "",
+        selectedContactAdminPhone: String = ""
+    ): Result<String> {
         val docRef = db.collection("settings").document("general")
         return try {
             requireAdminUid()
-            require(messName.trim().isNotEmpty())
-            require(defaultDaysInMonth in 28L..31L)
+            val cleanMessName = messName.trim().take(100)
+            val cleanAddress = address.trim().take(200)
+            val cleanSelectedName = selectedContactAdminName.trim().take(100)
+            val cleanSelectedPhone = selectedContactAdminPhone.trim().take(30)
+            val cleanSelectedRole = selectedContactAdminRole.trim().take(40)
+            val cleanSelectedUid = selectedContactAdminUid.trim().take(128)
+            val effectivePhone = cleanSelectedPhone.ifBlank { phone.trim().take(30) }
+            val effectiveOwnerName = cleanSelectedName.ifBlank { contactOwnerName.trim().take(100) }
+            require(cleanMessName.isNotEmpty()) { "Mess name is required." }
+            require(defaultDaysInMonth in 28L..31L) { "Days divisor must be between 28 and 31." }
+            require(absenceMode in setOf("full_day", "meal_wise")) { "Invalid absence mode." }
+
             val snap = docRef.get().await()
+            val previous = snap.toObject(MessSettings::class.java)
             val payload = MessSettings(
-                messName = messName.trim(),
-                address = address.trim(),
-                phone = phone.trim(),
+                messName = cleanMessName,
+                address = cleanAddress,
+                phone = effectivePhone,
+                contactOwnerName = effectiveOwnerName,
+                selectedContactAdminUid = cleanSelectedUid,
+                selectedContactAdminName = cleanSelectedName,
+                selectedContactAdminRole = cleanSelectedRole,
+                selectedContactAdminPhone = cleanSelectedPhone,
                 absenceMode = absenceMode,
                 defaultDaysInMonth = defaultDaysInMonth
             ).toCreateMap()
@@ -3352,8 +3934,24 @@ class AdminOperationsRepository(
             } else {
                 docRef.set(payload).await()
             }
-            logAudit("SETTINGS_UPDATED", "settings", "general", "Updated mess settings (absenceMode=$absenceMode)")
-            Result.success(Unit)
+
+            val changedParts = buildList {
+                if (previous == null || previous.messName != cleanMessName) add("Mess Name")
+                if (previous == null || previous.address != cleanAddress) add("Address")
+                if (previous == null || previous.selectedContactAdminUid != cleanSelectedUid || previous.selectedContactAdminPhone != cleanSelectedPhone || previous.selectedContactAdminName != cleanSelectedName) {
+                    val label = cleanSelectedName.ifBlank { effectiveOwnerName }
+                    add(if (label.isNotBlank()) "Contact ($label)" else "Contact")
+                }
+                if (previous == null || previous.absenceMode != absenceMode) add("Absence Mode")
+                if (previous == null || previous.defaultDaysInMonth != defaultDaysInMonth) add("Days Divisor ($defaultDaysInMonth)")
+            }
+            val summary = if (changedParts.isEmpty()) {
+                "Settings verified and up to date."
+            } else {
+                "Saved: ${changedParts.joinToString(", ")}."
+            }
+            logAudit("SETTINGS_UPDATED", "settings", "general", summary)
+            Result.success(summary)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -248,6 +248,7 @@ service cloud.firestore {
              data.billingMonth is string && data.billingMonth.size() == 7 &&
              data.billDate is string && data.billDate.size() == 10 &&
              data.billingMonth == data.billDate[0:7] &&
+             (!('mealType' in data) || data.mealType in ['breakfast', 'lunch', 'dinner']) &&
              data.items is list && data.items.size() >= 1 && data.items.size() <= 30 &&
              data.items[0] is map &&
              data.items[0].foodName is string && data.items[0].foodName.size() >= 1 && data.items[0].foodName.size() <= 80 &&
@@ -260,6 +261,19 @@ service cloud.firestore {
              data.status in ['active', 'deleted'] &&
              data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
              data.creatorRole in ['customer', 'admin'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidNameChangeRequest(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+             data.currentName is string && data.currentName.size() >= 1 && data.currentName.size() <= 100 &&
+             data.requestedName is string && data.requestedName.size() >= 1 && data.requestedName.size() <= 100 &&
+             (!('reason' in data) || data.reason == null || (data.reason is string && data.reason.size() <= 250)) &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             (!('reviewedBy' in data) || data.reviewedBy == null || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
+             (!('rejectionReason' in data) || data.rejectionReason == null || (data.rejectionReason is string && data.rejectionReason.size() <= 250)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -347,6 +361,11 @@ service cloud.firestore {
       return data.messName is string && data.messName.size() >= 1 && data.messName.size() <= 100 &&
              data.address is string && data.address.size() <= 200 &&
              data.phone is string && data.phone.size() <= 30 &&
+             (!('contactOwnerName' in data) || (data.contactOwnerName is string && data.contactOwnerName.size() <= 100)) &&
+             (!('selectedContactAdminUid' in data) || (data.selectedContactAdminUid is string && data.selectedContactAdminUid.size() <= 128)) &&
+             (!('selectedContactAdminName' in data) || (data.selectedContactAdminName is string && data.selectedContactAdminName.size() <= 100)) &&
+             (!('selectedContactAdminRole' in data) || (data.selectedContactAdminRole is string && data.selectedContactAdminRole.size() <= 40)) &&
+             (!('selectedContactAdminPhone' in data) || (data.selectedContactAdminPhone is string && data.selectedContactAdminPhone.size() <= 30)) &&
              data.absenceMode in ['full_day', 'meal_wise'] &&
              data.defaultDaysInMonth is int && data.defaultDaysInMonth >= 28 && data.defaultDaysInMonth <= 31 &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -877,7 +896,7 @@ service cloud.firestore {
                        isValidId(billId) &&
                        isValidDailyBill(incoming()) &&
                        incoming().keys().hasAll(['userId', 'customerId', 'customerName', 'billingMonth', 'billDate', 'items', 'itemCount', 'grandTotalPoisha', 'status', 'createdByUid', 'creatorRole', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'customerId', 'customerName', 'billingMonth', 'billDate', 'items', 'itemCount', 'grandTotalPoisha', 'note', 'status', 'createdByUid', 'creatorRole', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'customerId', 'customerName', 'billingMonth', 'billDate', 'mealType', 'items', 'itemCount', 'grandTotalPoisha', 'note', 'status', 'createdByUid', 'creatorRole', 'createdAt', 'updatedAt']) &&
                        (
                          (isAdmin() && incoming().creatorRole == 'admin' && incoming().createdByUid == request.auth.uid) ||
                          (
@@ -890,24 +909,15 @@ service cloud.firestore {
                            incoming().status == 'active'
                          )
                        );
-      allow update: if isSignedIn() &&
+      allow update: if isAdmin() &&
                        isValidId(billId) &&
                        isValidDailyBill(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().customerId == existing().customerId &&
                        incoming().createdByUid == existing().createdByUid &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['customerName', 'billDate', 'billingMonth', 'items', 'itemCount', 'grandTotalPoisha', 'note', 'status', 'updatedAt']) &&
-                       (isAdmin() || (
-                         isActiveCustomer() &&
-                         isDailyItemizedCustomer(request.auth.uid) &&
-                         existing().userId == request.auth.uid
-                       ));
-      allow delete: if isAdmin() || (
-                       isActiveCustomer() &&
-                       isDailyItemizedCustomer(request.auth.uid) &&
-                       existing().userId == request.auth.uid
-                     );
+                       incoming().diff(existing()).affectedKeys().hasOnly(['customerName', 'billDate', 'billingMonth', 'mealType', 'items', 'itemCount', 'grandTotalPoisha', 'note', 'status', 'updatedAt']);
+      allow delete: if isAdmin();
     }
 
     match /absence_requests/{requestId} {
@@ -930,7 +940,31 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().customerId == existing().customerId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['daysCount', 'mealsSkippedCount', 'deductionPoisha', 'status', 'reviewedBy', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['billingMonth', 'startDate', 'endDate', 'daysCount', 'absenceType', 'mealsSkippedCount', 'reason', 'deductionPoisha', 'status', 'reviewedBy', 'updatedAt']);
+      allow delete: if isAdmin();
+    }
+
+    match /name_change_requests/{requestId} {
+      allow get: if isSignedIn() && ((resource != null && (resource.data.userId == request.auth.uid || resource.data.customerId == request.auth.uid)) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || resource.data.customerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       isValidNameChangeRequest(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().customerId == request.auth.uid &&
+                       incoming().status == 'pending' &&
+                       !('reviewedBy' in incoming()) &&
+                       !('rejectionReason' in incoming());
+      allow update: if isAdmin() &&
+                       isValidId(requestId) &&
+                       isValidNameChangeRequest(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().customerId == existing().customerId &&
+                       incoming().currentName == existing().currentName &&
+                       incoming().requestedName == existing().requestedName &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().status in ['approved', 'rejected'] &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'rejectionReason', 'updatedAt']);
       allow delete: if isAdmin();
     }
 
@@ -1034,6 +1068,15 @@ service cloud.firestore {
                                ) &&
                                getAfter(/databases/$(database)/documents/customers/$(request.auth.uid)).data.status == 'pending' &&
                                incoming().amountPoisha == getAfter(/databases/$(database)/documents/customers/$(request.auth.uid)).data.securityDepositPoisha
+                             ) || (
+                               isActiveCustomer() &&
+                               paymentId.matches('^dep_add_' + request.auth.uid + '_[a-zA-Z0-9_-]{1,40}$') &&
+                               incoming().customerId == request.auth.uid &&
+                               incoming().paymentType == 'security_deposit' &&
+                               incoming().status == 'pending' &&
+                               !('verifiedBy' in incoming()) &&
+                               incoming().billingMonth == incoming().paymentDate[0:7] &&
+                               incoming().amountPoisha >= 100
                              )
                            )
                          )
@@ -1108,11 +1151,11 @@ service cloud.firestore {
                        isValidId(settingId) &&
                        isValidSettings(incoming()) &&
                        incoming().keys().hasAll(['messName', 'address', 'phone', 'absenceMode', 'defaultDaysInMonth', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['messName', 'address', 'phone', 'absenceMode', 'defaultDaysInMonth', 'updatedAt']);
+                       incoming().keys().hasOnly(['messName', 'address', 'phone', 'contactOwnerName', 'selectedContactAdminUid', 'selectedContactAdminName', 'selectedContactAdminRole', 'selectedContactAdminPhone', 'absenceMode', 'defaultDaysInMonth', 'updatedAt']);
       allow update: if isAdmin() &&
                        isValidId(settingId) &&
                        isValidSettings(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['messName', 'address', 'phone', 'absenceMode', 'defaultDaysInMonth', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['messName', 'address', 'phone', 'contactOwnerName', 'selectedContactAdminUid', 'selectedContactAdminName', 'selectedContactAdminRole', 'selectedContactAdminPhone', 'absenceMode', 'defaultDaysInMonth', 'updatedAt']);
       allow delete: if false;
     }
 

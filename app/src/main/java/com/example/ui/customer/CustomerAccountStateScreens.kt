@@ -28,6 +28,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material.icons.outlined.Lock
@@ -71,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.BillingType
 import com.example.data.model.CustomerProfile
 import com.example.data.model.MealPackage
+import com.example.data.model.PaymentAccountsConfig
 import com.example.data.model.RefundRecord
 import com.example.data.model.SecurityDeposit
 import com.example.ui.auth.updateCustomerPassword
@@ -343,7 +345,8 @@ fun CustomerFirstTimeAdvanceScreen(
     onCancelResubmission: (() -> Unit)? = null,
     onSubmitResubmission: ((BillingType, MealPackage?, Long, String, String, String?, Uri?) -> Unit)? = null,
     onSubmitAdvanceSetup: (MealPackage?, Long, String, String, String?, Uri) -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    paymentAccounts: PaymentAccountsConfig = PaymentAccountsConfig()
 ) {
     // Prevent accidental back navigation past mandatory initial security deposit entry
     BackHandler(enabled = true) {
@@ -396,6 +399,7 @@ fun CustomerFirstTimeAdvanceScreen(
     var txRef by rememberSaveable { mutableStateOf("") }
     var showSenderError by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var showPaymentAccountsDialog by remember { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -889,6 +893,15 @@ fun CustomerFirstTimeAdvanceScreen(
                     )
                 }
 
+                Spacer(modifier = Modifier.height(12.dp))
+                PaymentNumbersCompactCard(
+                    paymentAccounts = paymentAccounts,
+                    isBangla = isBangla,
+                    onClick = { showPaymentAccountsDialog = true },
+                    cardTestTag = "deposit_payment_numbers_card",
+                    buttonTestTag = "deposit_open_payment_numbers_button"
+                )
+
                 val displayError = validationError ?: uploadError
                 if (displayError != null) {
                     Spacer(modifier = Modifier.height(10.dp))
@@ -1037,6 +1050,76 @@ fun CustomerFirstTimeAdvanceScreen(
             }
         }
     }
+
+    if (showPaymentAccountsDialog) {
+        CustomerPaymentAccountsDialog(
+            paymentAccounts = paymentAccounts,
+            isBangla = isBangla,
+            onDismiss = { showPaymentAccountsDialog = false }
+        )
+    }
+}
+
+@Composable
+fun PaymentNumbersCompactCard(
+    paymentAccounts: PaymentAccountsConfig,
+    isBangla: Boolean,
+    onClick: () -> Unit,
+    cardTestTag: String = "customer_payment_numbers_card",
+    buttonTestTag: String = "open_payment_numbers_button"
+) {
+    MessCard(
+        onClick = onClick,
+        modifier = Modifier.testTag(cardTestTag)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AccountBalanceWallet,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column {
+                    Text(
+                        text = tr("Payment Numbers", "টাকা পাঠানোর নম্বর", isBangla),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (paymentAccounts.hasAnyConfigured()) {
+                            tr(
+                                "Tap to view & copy bKash, Nagad, Rocket or Bank info",
+                                "bKash, Nagad, Rocket বা ব্যাংক তথ্য দেখতে ট্যাপ করুন",
+                                isBangla
+                            )
+                        } else {
+                            tr(
+                                "View payment receive numbers (read-only)",
+                                "পেমেন্ট নম্বর দেখুন (শুধু দেখার জন্য)",
+                                isBangla
+                            )
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            TextButton(
+                onClick = onClick,
+                modifier = Modifier.testTag(buttonTestTag)
+            ) {
+                Text(tr("View", "দেখুন", isBangla))
+            }
+        }
+    }
 }
 
 @Composable
@@ -1044,7 +1127,8 @@ fun SecurityDepositSummaryCard(
     customer: CustomerProfile,
     securityDeposit: SecurityDeposit?,
     refunds: List<RefundRecord> = emptyList(),
-    isBangla: Boolean
+    isBangla: Boolean,
+    onAddDepositClick: (() -> Unit)? = null
 ) {
     val originalDeposit = securityDeposit?.originalAmountPoisha ?: customer.effectiveSecurityDepositPoisha()
     val refundedAmount = securityDeposit?.refundedAmountPoisha ?: customer.securityDepositRefundedPoisha
@@ -1127,7 +1211,186 @@ fun SecurityDepositSummaryCard(
                 )
             }
         }
+        if (onAddDepositClick != null && customer.status == "active") {
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = onAddDepositClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("add_security_deposit_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(tr("Add Deposit", "জামানত যোগ করুন", isBangla))
+            }
+        }
     }
+}
+
+@Composable
+fun AddSecurityDepositDialog(
+    customerName: String,
+    currentTotalDepositPoisha: Long,
+    isBangla: Boolean,
+    isSubmitting: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (amountPoisha: Long, paymentMethod: String, senderOrAccount: String?, paymentDate: String, notes: String?) -> Unit
+) {
+    var amountStr by remember { mutableStateOf("") }
+    var paymentMethod by remember { mutableStateOf("cash") }
+    var senderOrAccount by remember { mutableStateOf("") }
+    var paymentDate by remember { mutableStateOf(BillingCalculator.todayDate()) }
+    var notes by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var showSenderError by remember { mutableStateOf(false) }
+
+    val methods = listOf("cash", "bkash", "nagad", "rocket", "bank_transfer")
+
+    AlertDialog(
+        onDismissRequest = { if (!isSubmitting) onDismiss() },
+        title = {
+            Text(tr("Add Security Deposit", "অতিরিক্ত জামানত যোগ করুন", isBangla))
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = tr(
+                        "$customerName • Current Deposit: ${BillingCalculator.formatBdt(currentTotalDepositPoisha)}",
+                        "$customerName • বর্তমান জামানত: ${BillingCalculator.formatBdt(currentTotalDepositPoisha)}",
+                        isBangla
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = amountStr,
+                    onValueChange = {
+                        amountStr = it
+                        errorMsg = null
+                    },
+                    label = { Text(tr("Deposit Amount (BDT)", "জামানতের পরিমাণ (৳)", isBangla)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("add_deposit_amount_input")
+                )
+                IsoDatePickerField(
+                    label = tr("Deposit Date", "জমার তারিখ", isBangla),
+                    value = paymentDate,
+                    onDateSelected = {
+                        paymentDate = it
+                        errorMsg = null
+                    },
+                    enabled = !isSubmitting,
+                    isBangla = isBangla,
+                    testTagPrefix = "add_deposit_date"
+                )
+                Text(
+                    text = tr("Payment Method", "পেমেন্ট পদ্ধতি", isBangla),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(methods) { method ->
+                        FilterChip(
+                            selected = paymentMethod == method,
+                            onClick = {
+                                paymentMethod = method
+                                showSenderError = false
+                                errorMsg = null
+                            },
+                            label = { Text(MessLabels.paymentMethod(method, isBangla)) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = InfoLight,
+                                selectedLabelColor = SecondaryCyan
+                            ),
+                            modifier = Modifier.testTag("add_deposit_method_$method")
+                        )
+                    }
+                }
+                if (MessLabels.paymentSenderSpec(paymentMethod).requiresSender) {
+                    PaymentSenderInputField(
+                        method = paymentMethod,
+                        value = senderOrAccount,
+                        onValueChange = {
+                            senderOrAccount = it
+                            showSenderError = false
+                            errorMsg = null
+                        },
+                        isBangla = isBangla,
+                        showValidationError = showSenderError,
+                        testTagPrefix = "add_deposit_sender"
+                    )
+                }
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text(tr("Note (optional)", "নোট (ঐচ্ছিক)", isBangla)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (errorMsg != null) {
+                    Text(
+                        text = errorMsg.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val amountPoisha = BillingCalculator.takaToPoisha(amountStr)
+                    when {
+                        amountPoisha == null || amountPoisha < 100L -> {
+                            errorMsg = tr("Enter a valid amount of at least ৳1.", "কমপক্ষে ৳১ বা তার বেশি পরিমাণ দিন।", isBangla)
+                        }
+                        !BillingCalculator.isValidIsoDate(paymentDate) -> {
+                            errorMsg = tr("Select a valid date.", "সঠিক তারিখ নির্বাচন করুন।", isBangla)
+                        }
+                        !MessLabels.isValidPaymentSender(paymentMethod, senderOrAccount) -> {
+                            showSenderError = true
+                            val spec = MessLabels.paymentSenderSpec(paymentMethod)
+                            errorMsg = if (isBangla) spec.validationErrorBn else spec.validationErrorEn
+                        }
+                        else -> {
+                            onSubmit(
+                                amountPoisha,
+                                paymentMethod,
+                                if (paymentMethod == "cash") null else senderOrAccount.trim().takeIf { it.isNotEmpty() },
+                                paymentDate,
+                                notes.trim().takeIf { it.isNotEmpty() }
+                            )
+                        }
+                    }
+                },
+                enabled = !isSubmitting,
+                modifier = Modifier.testTag("add_deposit_confirm_button")
+            ) {
+                if (isSubmitting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                } else {
+                    Text(tr("Submit", "জমা দিন", isBangla))
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isSubmitting) {
+                Text(tr("Cancel", "বাতিল", isBangla))
+            }
+        }
+    )
 }
 
 @Composable
@@ -1178,6 +1441,7 @@ fun CustomerPendingScreen(
     }
     var contactValidationError by remember { mutableStateOf<String?>(null) }
     var showChangePhoneDialog by remember { mutableStateOf(false) }
+    var showPaymentAccountsDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -1366,41 +1630,13 @@ fun CustomerPendingScreen(
         }
 
         item {
-            MessCard(
-                modifier = Modifier.testTag("pending_payment_numbers_card")
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AccountBalanceWallet,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = tr("Payment Numbers", "টাকা পাঠানোর নম্বর", isBangla),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = tr(
-                                "Official owner accounts for sending your deposit or meal payments (read-only).",
-                                "জামানত বা খাবারের বিল পাঠানোর জন্য অফিসিয়াল নম্বরসমূহ (শুধু দেখার জন্য)।",
-                                isBangla
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                PaymentNumbersReadOnlyList(
-                    paymentAccounts = data.paymentAccounts,
-                    isBangla = isBangla
-                )
-            }
+            PaymentNumbersCompactCard(
+                paymentAccounts = data.paymentAccounts,
+                isBangla = isBangla,
+                onClick = { showPaymentAccountsDialog = true },
+                cardTestTag = "pending_payment_numbers_card",
+                buttonTestTag = "pending_open_payment_numbers_button"
+            )
         }
 
         item {
@@ -1523,6 +1759,14 @@ fun CustomerPendingScreen(
                 Text(tr("Sign Out", "সাইন আউট", isBangla))
             }
         }
+    }
+
+    if (showPaymentAccountsDialog) {
+        CustomerPaymentAccountsDialog(
+            paymentAccounts = data.paymentAccounts,
+            isBangla = isBangla,
+            onDismiss = { showPaymentAccountsDialog = false }
+        )
     }
 }
 

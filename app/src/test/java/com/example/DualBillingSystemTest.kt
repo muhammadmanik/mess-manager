@@ -570,9 +570,13 @@ class DualBillingSystemTest {
         }
 
         composeRule.onNodeWithTag("customer_daily_bills_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("customer_daily_bills_screen")
+            .performScrollToNode(hasTestTag("daily_bill_card_db_jan"))
         composeRule.onNodeWithTag("daily_bill_card_db_jan").assertIsDisplayed()
         composeRule.onNodeWithTag("daily_bill_card_db_dec").assertDoesNotExist()
 
+        composeRule.onNodeWithTag("customer_daily_bills_screen")
+            .performScrollToNode(hasTestTag("daily_bills_show_all_chip"))
         composeRule.onNodeWithTag("daily_bills_show_all_chip").performClick()
         composeRule.waitForIdle()
         assertEquals("show_all", selectedPeriod)

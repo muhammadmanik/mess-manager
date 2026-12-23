@@ -16,6 +16,7 @@ import com.example.data.model.ExtraFoodEntry
 import com.example.data.model.ExtraFoodItem
 import com.example.data.model.MealPackage
 import com.example.data.model.MessSettings
+import com.example.data.model.NameChangeRequest
 import com.example.data.model.PaymentAccountsConfig
 import com.example.data.model.PaymentRecord
 import com.example.data.model.RecentCustomItem
@@ -548,6 +549,20 @@ class MessRepository(
                         .sortedByDescending { it.startDate }
                 }
                 .catch { error -> logFlowError(error, OperationType.LIST, "absence_requests", uid); throw error }
+        )
+    }
+
+    fun observeNameChangeRequestsForUser(uid: String): Flow<List<NameChangeRequest>> = flow {
+        require(uid.isNotBlank())
+        emitAll(
+            db.collection("name_change_requests")
+                .whereEqualTo("userId", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(NameChangeRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error -> logFlowError(error, OperationType.LIST, "name_change_requests", uid); throw error }
         )
     }
 
@@ -1215,6 +1230,7 @@ class MessRepository(
         billDate: String,
         items: List<ExtraFoodDraftItem>,
         note: String?,
+        mealType: String = "breakfast",
         submissionToken: String = System.currentTimeMillis().toString()
     ): Result<Unit> {
         val cleanToken = submissionToken
@@ -1255,6 +1271,11 @@ class MessRepository(
             val grandTotal = lineItems.sumOf { it.subtotalPoisha }
             require(grandTotal in 100L..100_000_000L) { "Total bill must be at least ৳1." }
 
+            val normalizedMeal = when (mealType.trim().lowercase()) {
+                "lunch" -> "lunch"
+                "dinner" -> "dinner"
+                else -> "breakfast"
+            }
             val cleanNote = note?.trim()?.takeIf { it.isNotEmpty() }?.take(250)
             val bill = DailyBill(
                 userId = customer.userId,
@@ -1262,6 +1283,7 @@ class MessRepository(
                 customerName = customer.fullName.trim().ifBlank { "Member" }.take(100),
                 billingMonth = billDate.take(7),
                 billDate = billDate,
+                mealType = normalizedMeal,
                 items = lineItems,
                 itemCount = lineItems.size.toLong(),
                 grandTotalPoisha = grandTotal,
@@ -1286,7 +1308,8 @@ class MessRepository(
         bill: DailyBill,
         billDate: String,
         items: List<ExtraFoodDraftItem>,
-        note: String?
+        note: String?,
+        mealType: String = bill.normalizedMealType()
     ): Result<Unit> {
         val docRef = db.collection("daily_bills").document(bill.id)
         return try {
@@ -1318,11 +1341,17 @@ class MessRepository(
             val grandTotal = lineItems.sumOf { it.subtotalPoisha }
             require(grandTotal in 100L..100_000_000L) { "Total bill must be at least ৳1." }
 
+            val normalizedMeal = when (mealType.trim().lowercase()) {
+                "lunch" -> "lunch"
+                "dinner" -> "dinner"
+                else -> "breakfast"
+            }
             val cleanNote = note?.trim()?.takeIf { it.isNotEmpty() }?.take(250)
             val updates = mutableMapOf<String, Any>(
                 "customerName" to customer.fullName.trim().ifBlank { "Member" }.take(100),
                 "billDate" to billDate,
                 "billingMonth" to billDate.take(7),
+                "mealType" to normalizedMeal,
                 "items" to lineItems.map { it.toMap() },
                 "itemCount" to lineItems.size.toLong(),
                 "grandTotalPoisha" to grandTotal,
@@ -1567,6 +1596,123 @@ class MessRepository(
                 category = "payment",
                 relatedCustomerId = customer.id,
                 relatedCustomerName = customer.fullName,
+                relatedCustomerPhone = customer.phone.takeIf { it.isNotBlank() }
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitAdditionalSecurityDeposit(
+        customer: CustomerProfile,
+        amountPoisha: Long,
+        paymentMethod: String,
+        senderOrAccount: String?,
+        paymentDate: String,
+        notes: String?,
+        submissionToken: String = System.currentTimeMillis().toString()
+    ): Result<Unit> {
+        val activeUid = auth.currentUser?.uid ?: customer.userId
+        val cleanToken = submissionToken
+            .filter { it.isLetterOrDigit() || it == '_' || it == '-' }
+            .take(40)
+            .ifBlank { System.currentTimeMillis().toString() }
+        val docRef = db.collection("payments").document("dep_add_${activeUid}_$cleanToken")
+        return try {
+            val uid = requireUserId()
+            require(customer.status == "active") { "Only active memberships can add security deposits." }
+            require(customer.userId == uid && customer.id == uid) { "Account mismatch." }
+            require(amountPoisha in 100L..100_000_000L) { "Amount must be at least ৳1." }
+            require(BillingCalculator.isValidIsoDate(paymentDate)) { "Invalid date format (YYYY-MM-DD)." }
+            val normalizedMethod = paymentMethod.trim().lowercase()
+            require(normalizedMethod in setOf("cash", "bkash", "nagad", "rocket", "bank_transfer", "other")) {
+                "Invalid payment method."
+            }
+            val cleanSender = senderOrAccount?.trim()?.takeIf { it.isNotEmpty() }
+            if (MessLabels.paymentSenderSpec(normalizedMethod).requiresSender) {
+                require(MessLabels.isValidPaymentSender(normalizedMethod, cleanSender.orEmpty())) {
+                    "Enter a valid sender number or account."
+                }
+            }
+            val resolvedSenderNumber = if (normalizedMethod in setOf("bkash", "nagad", "rocket")) cleanSender?.take(60) else null
+            val resolvedSenderAccount = if (normalizedMethod == "bank_transfer") cleanSender?.take(100) else null
+            val billingMonth = paymentDate.take(7)
+
+            if (docRef.get().await().exists()) {
+                return Result.success(Unit)
+            }
+
+            val payment = PaymentRecord(
+                userId = uid,
+                customerId = uid,
+                customerName = customer.fullName.trim().ifBlank { "Member" }.take(100),
+                billingMonth = billingMonth,
+                amountPoisha = amountPoisha,
+                paymentMethod = normalizedMethod,
+                paymentType = "security_deposit",
+                senderNumber = resolvedSenderNumber,
+                senderAccount = resolvedSenderAccount,
+                paymentDate = paymentDate,
+                notes = notes?.trim()?.takeIf { it.isNotEmpty() }?.take(300),
+                status = "pending"
+            )
+            docRef.set(payment.toCreateMap()).await()
+            sendAdminNotification(
+                title = "Additional Deposit Submitted",
+                titleBn = "অতিরিক্ত জামানত জমা হয়েছে",
+                message = "${customer.fullName} submitted an additional security deposit of ${BillingCalculator.formatBdt(amountPoisha)}.",
+                messageBn = "${customer.fullName} ${BillingCalculator.formatBdt(amountPoisha)} অতিরিক্ত জামানতের অনুরোধ পাঠিয়েছেন।",
+                category = "deposit",
+                relatedCustomerId = customer.id,
+                relatedCustomerName = customer.fullName,
+                relatedCustomerPhone = customer.phone.takeIf { it.isNotBlank() }
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitNameChangeRequest(
+        customer: CustomerProfile,
+        requestedName: String,
+        reason: String?
+    ): Result<Unit> {
+        val activeUid = auth.currentUser?.uid ?: customer.userId
+        val docRef = db.collection("name_change_requests").document("ncr_${activeUid}_${System.currentTimeMillis()}")
+        return try {
+            val uid = requireUserId()
+            require(customer.userId == uid) { "Account mismatch." }
+            val cleanRequested = requestedName.trim().take(100)
+            require(cleanRequested.length >= 2) { "Enter a valid name (at least 2 characters)." }
+            val currentName = customer.fullName.trim().ifBlank { "Member" }.take(100)
+            require(!cleanRequested.equals(currentName, ignoreCase = false)) {
+                "Requested name must be different from your current name."
+            }
+            val request = NameChangeRequest(
+                userId = uid,
+                customerId = customer.id.ifBlank { uid },
+                currentName = currentName,
+                requestedName = cleanRequested,
+                reason = reason?.trim()?.takeIf { it.isNotEmpty() }?.take(250),
+                status = "pending"
+            )
+            docRef.set(request.toCreateMap()).await()
+            sendAdminNotification(
+                title = "Name Change Request",
+                titleBn = "নাম পরিবর্তনের অনুরোধ",
+                message = "$currentName requested to change their name to $cleanRequested.",
+                messageBn = "$currentName তার নাম পরিবর্তন করে $cleanRequested করার অনুরোধ করেছেন।",
+                category = "customer",
+                relatedCustomerId = customer.id.ifBlank { uid },
+                relatedCustomerName = currentName,
                 relatedCustomerPhone = customer.phone.takeIf { it.isNotBlank() }
             )
             Result.success(Unit)
