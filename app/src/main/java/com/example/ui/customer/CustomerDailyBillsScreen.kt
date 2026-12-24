@@ -1,8 +1,6 @@
 package com.example.ui.customer
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,18 +24,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Remove
-import androidx.compose.material.icons.outlined.RestaurantMenu
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,7 +41,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,29 +57,30 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.CustomerProfile
 import com.example.data.model.DailyBill
 import com.example.data.model.ExtraFoodDraftItem
-import com.example.data.model.ExtraFoodItem
 import com.example.data.model.RecentCustomItem
 import com.example.data.model.filterRecentCustomItems
 import com.example.ui.components.DraftItemSnapshotEditDialog
-import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.IsoDatePickerField
 import com.example.ui.components.MessCard
-import com.example.ui.components.MetricCard
 import com.example.ui.components.RecentCustomItemRowCard
 import com.example.ui.components.RecentCustomItemSearchField
 import com.example.ui.components.RecentCustomItemsEmptyState
 import com.example.ui.components.SelectedDraftItemsCard
 import com.example.ui.components.SharedMonthSelectorBar
 import com.example.ui.components.SharedOlderMonthSelectorDialog
+import com.example.ui.components.messDangerButtonColors
+import com.example.ui.components.messDangerOutlinedBorder
+import com.example.ui.components.messDangerOutlinedButtonColors
+import com.example.ui.components.messFilterChipBorder
+import com.example.ui.components.messFilterChipColors
 import com.example.ui.components.partitionMonthsForSelector
 import com.example.ui.admin.BillEntryDateHeaderRow
 import com.example.ui.admin.buildDescendingDatesForPeriod
-import com.example.ui.theme.EmeraldBg
-import com.example.ui.theme.EmeraldLight
 import com.example.ui.theme.InfoLight
 import com.example.ui.theme.SecondaryCyan
 import com.example.ui.theme.SemanticDanger
 import com.example.ui.theme.SemanticInfo
+import com.example.ui.theme.SurfaceSecondary
 import com.example.ui.viewmodel.CustomerDashboardData
 import com.example.util.BillingCalculator
 import com.example.util.MessLabels
@@ -115,9 +109,14 @@ fun MealPeriodFilterChipRow(
                 selected = selectedMeal == slot,
                 onClick = { onSelectMeal(slot) },
                 label = { Text(label) },
-                colors = FilterChipDefaults.filterChipColors(
+                colors = messFilterChipColors(
                     selectedContainerColor = InfoLight,
-                    selectedLabelColor = SecondaryCyan
+                    selectedContentColor = SecondaryCyan
+                ),
+                border = messFilterChipBorder(
+                    enabled = true,
+                    selected = selectedMeal == slot,
+                    selectedBorderColor = SecondaryCyan
                 ),
                 modifier = Modifier.testTag("${testTagPrefix}_$slot")
             )
@@ -281,8 +280,8 @@ fun CustomerDailyBillsScreen(
         // Summary Card reusing exact Total Extra Bill card structure & visual hierarchy
         item {
             MessCard(
-                containerColor = InfoLight.copy(alpha = 0.45f),
-                borderColor = SemanticInfo.copy(alpha = 0.35f),
+                containerColor = InfoLight,
+                borderColor = SemanticInfo.copy(alpha = 0.45f),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("daily_bills_total_amount_card")
@@ -621,7 +620,8 @@ fun DailyBillDetailDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = onDelete,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger)
+                        colors = messDangerOutlinedButtonColors(),
+                        border = messDangerOutlinedBorder(enabled = true)
                     ) {
                         Text(tr("Delete", "মুছুন", isBangla))
                     }
@@ -858,9 +858,14 @@ fun DailyBillEditorDialog(
                                             }
                                         },
                                         label = { Text(MessLabels.mealType(slot, isBangla)) },
-                                        colors = FilterChipDefaults.filterChipColors(
+                                        colors = messFilterChipColors(
                                             selectedContainerColor = InfoLight,
-                                            selectedLabelColor = SecondaryCyan
+                                            selectedContentColor = SecondaryCyan
+                                        ),
+                                        border = messFilterChipBorder(
+                                            enabled = !isSubmitting,
+                                            selected = mealType == slot,
+                                            selectedBorderColor = SecondaryCyan
                                         ),
                                         modifier = Modifier.testTag("daily_bill_meal_slot_$slot")
                                     )
@@ -884,14 +889,14 @@ fun DailyBillEditorDialog(
                                     }
                                 },
                                 label = { Text(tr("Recently Added", "সম্প্রতি যোগ করা", isBangla)) },
-                                colors = FilterChipDefaults.filterChipColors(
+                                colors = messFilterChipColors(
                                     selectedContainerColor = InfoLight,
-                                    selectedLabelColor = SecondaryCyan
+                                    selectedContentColor = SecondaryCyan
                                 ),
-                                border = FilterChipDefaults.filterChipBorder(
+                                border = messFilterChipBorder(
                                     enabled = !isSubmitting,
                                     selected = entryMode == "recent",
-                                    selectedBorderColor = SecondaryCyan.copy(alpha = 0.65f)
+                                    selectedBorderColor = SecondaryCyan
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
@@ -907,14 +912,14 @@ fun DailyBillEditorDialog(
                                     }
                                 },
                                 label = { Text(tr("Custom Item", "কাস্টম আইটেম", isBangla)) },
-                                colors = FilterChipDefaults.filterChipColors(
+                                colors = messFilterChipColors(
                                     selectedContainerColor = InfoLight,
-                                    selectedLabelColor = SecondaryCyan
+                                    selectedContentColor = SecondaryCyan
                                 ),
-                                border = FilterChipDefaults.filterChipBorder(
+                                border = messFilterChipBorder(
                                     enabled = !isSubmitting,
                                     selected = entryMode == "custom",
-                                    selectedBorderColor = SecondaryCyan.copy(alpha = 0.65f)
+                                    selectedBorderColor = SecondaryCyan
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
@@ -926,8 +931,8 @@ fun DailyBillEditorDialog(
                     if (entryMode == "custom") {
                         item {
                             MessCard(
-                                containerColor = EmeraldBg.copy(alpha = 0.25f),
-                                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                                containerColor = SurfaceSecondary,
+                                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Text(
@@ -1261,7 +1266,7 @@ fun DeleteDailyBillConfirmDialog(
             Button(
                 onClick = onConfirm,
                 enabled = !isSubmitting,
-                colors = ButtonDefaults.buttonColors(containerColor = SemanticDanger),
+                colors = messDangerButtonColors(),
                 modifier = Modifier.testTag("confirm_delete_daily_bill_button")
             ) {
                 Text(tr("Delete", "মুছুন", isBangla))

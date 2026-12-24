@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.BillingType
@@ -209,10 +210,16 @@ class UiAlignmentAndCyanTabsTest {
         composeRule.onAllNodes(hasScrollAction()).onFirst()
             .performScrollToNode(hasTestTag("pending_payment_numbers_card"))
         composeRule.onNodeWithTag("pending_payment_numbers_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("pending_open_payment_numbers_button").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("payment_info_bkash", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("payment_info_nagad", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("payment_info_rocket", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("payment_info_bank", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("payment_info_bank", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("close_payment_info_button").performClick()
+        composeRule.waitForIdle()
 
         composeRule.onAllNodes(hasScrollAction()).onFirst()
             .performScrollToNode(hasTestTag("pending_language_card"))

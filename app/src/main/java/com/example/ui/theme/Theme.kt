@@ -1,11 +1,12 @@
 package com.example.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
@@ -14,6 +15,7 @@ private val ElectricLimeDarkColorScheme = darkColorScheme(
     onPrimary = TextOnLime,
     primaryContainer = SurfaceElevated,
     onPrimaryContainer = PrimaryLimeBright,
+    inversePrimary = PrimaryLimeDark,
     secondary = SecondaryCyan,
     onSecondary = BgPrimary,
     secondaryContainer = InfoContainer,
@@ -32,8 +34,19 @@ private val ElectricLimeDarkColorScheme = darkColorScheme(
     onSurface = TextPrimary,
     surfaceVariant = SurfaceSecondary,
     onSurfaceVariant = TextSecondary,
+    surfaceTint = PrimaryLime,
+    inverseSurface = TextPrimary,
+    inverseOnSurface = TextOnLime,
+    surfaceDim = BgPrimary,
+    surfaceBright = SurfaceElevated,
+    surfaceContainerLowest = SurfaceLowest,
+    surfaceContainerLow = BgSecondary,
+    surfaceContainer = SurfacePrimary,
+    surfaceContainerHigh = SurfaceHigh,
+    surfaceContainerHighest = SurfaceElevated,
     outline = BorderPrimary,
-    outlineVariant = BorderSecondary
+    outlineVariant = BorderSecondary,
+    scrim = Color(0xCC000000)
 )
 
 val MessShapes = Shapes(
@@ -55,7 +68,10 @@ fun MessManagerTheme(
     MaterialTheme(
         colorScheme = colorScheme,
         typography = typography,
-        shapes = MessShapes,
-        content = content
-    )
+        shapes = MessShapes
+    ) {
+        CompositionLocalProvider(LocalContentColor provides colorScheme.onBackground) {
+            content()
+        }
+    }
 }

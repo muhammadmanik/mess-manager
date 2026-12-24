@@ -32,7 +32,6 @@ import com.example.util.PhoneUtils
 import com.example.util.ProfileImageHelper
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
-import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -135,11 +134,11 @@ data class CustomerDashboardData(
             currentReferenceMonth
         }
         val dataMonths = buildList {
-            addAll(billingCycles.map { it.billingMonth })
-            addAll(payments.map { it.billingMonth })
-            addAll(extraFoodEntries.map { it.billingMonth })
-            addAll(dailyBills.filter { it.status != "deleted" }.map { it.billingMonth })
-            addAll(absenceRequests.map { it.billingMonth })
+            addAll(billingCycles.filter { !BillingCalculator.isPreReactivationBillingCycle(cust, it) }.map { it.billingMonth })
+            addAll(payments.filter { BillingCalculator.isFromCurrentMembership(cust, it.createdAt, it.paymentDate, it.billingMonth) }.map { it.billingMonth })
+            addAll(extraFoodEntries.filter { BillingCalculator.isFromCurrentMembership(cust, it.createdAt, it.entryDate, it.billingMonth) }.map { it.billingMonth })
+            addAll(dailyBills.filter { it.status != "deleted" && BillingCalculator.isFromCurrentMembership(cust, it.createdAt, it.billDate, it.billingMonth) }.map { it.billingMonth })
+            addAll(absenceRequests.filter { BillingCalculator.isFromCurrentMembership(cust, it.createdAt, it.startDate, it.billingMonth) }.map { it.billingMonth })
         }.filter { BillingCalculator.isValidBillingMonth(it) && it in startFloor..maxEnd }
         BillingCalculator.customerActiveMonths(
             customer = cust,
@@ -185,7 +184,7 @@ data class CustomerDashboardData(
 
     val currentMonthSummary: BillingCalculator.CustomerMonthSummary? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         monthlyStatements[currentReferenceMonth] ?: customer?.let { cust ->
-            val stored = billingCycles.firstOrNull { it.billingMonth == currentReferenceMonth }
+            val stored = BillingCalculator.activeBillingCycleForMonth(cust, billingCycles, currentReferenceMonth)
             val mealsPerDay = cust.effectiveMealsPerDay(packages)
             BillingCalculator.computeCustomerMonthSummary(
                 customer = cust,
@@ -206,7 +205,7 @@ data class CustomerDashboardData(
     val activeMonthSummary: BillingCalculator.CustomerMonthSummary? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         val targetMonth = activeSelectedMonth
         monthlyStatements[targetMonth] ?: customer?.let { cust ->
-            val stored = billingCycles.firstOrNull { it.billingMonth == targetMonth }
+            val stored = BillingCalculator.activeBillingCycleForMonth(cust, billingCycles, targetMonth)
             val mealsPerDay = cust.effectiveMealsPerDay(packages)
             BillingCalculator.computeCustomerMonthSummary(
                 customer = cust,
@@ -227,7 +226,7 @@ data class CustomerDashboardData(
     val activeBillSummary: BillingCycle? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         val cust = customer ?: return@lazy null
         val targetMonth = activeSelectedMonth
-        val stored = billingCycles.firstOrNull { it.billingMonth == targetMonth }
+        val stored = BillingCalculator.activeBillingCycleForMonth(cust, billingCycles, targetMonth)
         if (stored != null && stored.locked) return@lazy stored
         val summary = activeMonthSummary ?: return@lazy null
         BillingCycle(
@@ -460,7 +459,12 @@ class CustomerViewModel(
                 }
                 BillingCalculator.customerActiveMonths(
                     customer = cust,
-                    extraMonths = dailyBills.filter { it.status != "deleted" }.map { it.billingMonth },
+                    extraMonths = dailyBills
+                        .filter {
+                            it.status != "deleted" &&
+                                BillingCalculator.isFromCurrentMembership(cust, it.createdAt, it.billDate, it.billingMonth)
+                        }
+                        .map { it.billingMonth },
                     referenceMonth = maxEnd,
                     minimumBillingMonth = startFloor,
                     maximumBillingMonth = maxEnd
@@ -664,66 +668,6 @@ class CustomerViewModel(
     private val currentIsBangla: Boolean
         get() = (uiState.value as? UiState.Success)?.data?.userAccount?.language != "en"
 
-    fun syncLinkedAccount(user: FirebaseUser, preferredFullName: String? = null) {
-        viewModelScope.launch {
-            _isSubmitting.value = true
-            val res = repository.syncLinkedAuthProfile(user, preferredFullName)
-            _isSubmitting.value = false
-            res.onSuccess {
-                _actionMessage.value = if (currentIsBangla) "সাইন-ইন পদ্ধতি যুক্ত হয়েছে" else "Sign-in method linked"
-            }.onFailure { err ->
-                _actionMessage.value = err.localizedMessage ?: if (currentIsBangla) "প্রোফাইল সিঙ্ক করতে ব্যর্থ হয়েছে" else "Failed to sync linked profile"
-            }
-        }
-    }
-
-    fun updateContact(customerId: String, fullName: String, phone: String, onDone: () -> Unit) {
-        viewModelScope.launch {
-            _isSubmitting.value = true
-            val res = repository.updateOwnCustomerContact(customerId, fullName, phone)
-            _isSubmitting.value = false
-            res.onSuccess {
-                _actionMessage.value = if (currentIsBangla) "প্রোফাইল আপডেট হয়েছে" else "Profile updated"
-                onDone()
-            }.onFailure { err ->
-                _actionMessage.value = err.localizedMessage ?: if (currentIsBangla) "প্রোফাইল আপডেট করতে ব্যর্থ হয়েছে" else "Failed to update profile"
-            }
-        }
-    }
-
-    fun submitExtraFood(
-        customer: CustomerProfile,
-        entryDate: String,
-        mealType: String,
-        item: ExtraFoodItem,
-        quantity: Long,
-        note: String?,
-        onDone: () -> Unit
-    ) {
-        viewModelScope.launch {
-            _isSubmitting.value = true
-            val res = repository.submitExtraFoodEntry(
-                customer = customer,
-                entryDate = entryDate,
-                mealType = mealType,
-                item = item,
-                quantity = quantity,
-                note = note
-            )
-            _isSubmitting.value = false
-            res.onSuccess {
-                _actionMessage.value = if (currentIsBangla) {
-                    "আপনার অতিরিক্ত খাবার বিলে ${quantity}x ${item.nameBn.ifBlank { item.name }} যোগ হয়েছে"
-                } else {
-                    "Added ${quantity}x ${item.name} to your extra food bill"
-                }
-                onDone()
-            }.onFailure { err ->
-                _actionMessage.value = err.localizedMessage ?: if (currentIsBangla) "অতিরিক্ত খাবার যোগ করতে ব্যর্থ হয়েছে" else "Failed to submit extra food"
-            }
-        }
-    }
-
     fun submitExtraFoodBatch(
         customer: CustomerProfile,
         entryDate: String,
@@ -765,25 +709,13 @@ class CustomerViewModel(
         }
     }
 
-    fun selectInitialBillingType(
-        customer: CustomerProfile,
-        billingType: BillingType,
-        onDone: () -> Unit = {}
+    fun verifyAdminRegistrationPin(
+        rawPin: String,
+        onResult: (Result<Boolean>) -> Unit
     ) {
-        if (_isSubmitting.value) return
         viewModelScope.launch {
-            _isSubmitting.value = true
-            val res = repository.selectInitialBillingType(customer, billingType)
-            _isSubmitting.value = false
-            res.onSuccess {
-                onDone()
-            }.onFailure { err ->
-                _actionMessage.value = err.localizedMessage ?: if (currentIsBangla) {
-                    "বিলিং পদ্ধতি সংরক্ষণ করা যায়নি। আবার চেষ্টা করুন।"
-                } else {
-                    "Could not save billing method. Please try again."
-                }
-            }
+            val res = repository.verifyAdminRegistrationPin(rawPin)
+            onResult(res)
         }
     }
 
@@ -906,6 +838,7 @@ class CustomerViewModel(
         paymentMethod: String,
         transactionRef: String?,
         profileImageUri: Uri,
+        chosenBillingType: BillingType? = null,
         onDone: () -> Unit = {}
     ) {
         if (_isSubmitting.value || _isUploadingPhoto.value) return
@@ -931,7 +864,8 @@ class CustomerViewModel(
                         _photoUploadProgress.value = progress
                     },
                     senderNumber = if (isDigital && !isBank) transactionRef else null,
-                    senderAccount = if (isBank) transactionRef else null
+                    senderAccount = if (isBank) transactionRef else null,
+                    chosenBillingType = chosenBillingType
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -943,7 +877,7 @@ class CustomerViewModel(
             _isSubmitting.value = false
             res.onSuccess {
                 val formattedStart = BillingCalculator.formatDisplayDate(mealStartingDate)
-                val isDaily = customer.effectiveBillingType() == BillingType.DAILY_ITEMIZED
+                val isDaily = (chosenBillingType ?: customer.effectiveBillingType()) == BillingType.DAILY_ITEMIZED
                 _actionMessage.value = if (isDaily) {
                     if (currentIsBangla) {
                         "প্রোফাইল ছবি, জামানত (${BillingCalculator.formatBdt(advanceAmountPoisha)}) ও শুরুর তারিখ ($formattedStart) সংরক্ষিত হয়েছে"
@@ -1106,9 +1040,10 @@ class CustomerViewModel(
         }
     }
 
-    fun submitNameChangeRequest(
+    fun submitProfileChangeRequest(
         customer: CustomerProfile,
         requestedName: String,
+        requestedPhone: String?,
         reason: String?,
         onDone: () -> Unit
     ) {
@@ -1118,22 +1053,24 @@ class CustomerViewModel(
             val res = repository.submitNameChangeRequest(
                 customer = customer,
                 requestedName = requestedName,
-                reason = reason
+                reason = reason,
+                requestedPhone = requestedPhone
             )
             _isSubmitting.value = false
             res.onSuccess {
                 _actionMessage.value = if (currentIsBangla) {
-                    "নাম পরিবর্তনের অনুরোধ অ্যাডমিনের কাছে পাঠানো হয়েছে"
+                    "পরিবর্তনের অনুরোধ অ্যাডমিনের অনুমোদনের জন্য পাঠানো হয়েছে"
                 } else {
-                    "Name change request sent to Admin for approval"
+                    "Profile change request sent to Admin for approval"
                 }
                 onDone()
             }.onFailure { err ->
                 _actionMessage.value = err.localizedMessage ?: if (currentIsBangla) {
-                    "নাম পরিবর্তনের অনুরোধ পাঠানো যায়নি"
+                    "পরিবর্তনের অনুরোধ পাঠানো যায়নি"
                 } else {
-                    "Failed to submit name change request"
+                    "Failed to submit profile change request"
                 }
+                onDone()
             }
         }
     }

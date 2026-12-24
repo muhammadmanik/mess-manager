@@ -6,6 +6,7 @@ import com.example.data.model.CustomerProfile
 import com.example.data.model.ExtraFoodEntry
 import com.example.data.model.PaymentRecord
 import com.example.util.BillingCalculator
+import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -243,8 +244,8 @@ class BillingCalculatorTest {
     }
 
     @Test
-    fun `daily prorated billing excludes approved absence dates and supports custom divisor`() {
-        val customer = sampleCustomer(mealStartingDate = "2026-12-10", packagePricePoisha = 320_000L)
+    fun `daily prorated billing excludes approved absence dates and always divides by 30`() {
+        val customer = sampleCustomer(mealStartingDate = "2026-12-10", packagePricePoisha = 300_000L)
         val absences = listOf(
             AbsenceRequest(
                 id = "abs_approved",
@@ -267,6 +268,7 @@ class BillingCalculatorTest {
         )
 
         // Window: Dec 10..Dec 15 = 6 days; Dec 12 & Dec 13 excluded -> 4 eligible days
+        // Always divides by 30 even if divisor=28 is passed
         val breakdown = BillingCalculator.calculateDailyBillingBreakdown(
             customer = customer,
             billingMonth = "2026-12",
@@ -275,20 +277,70 @@ class BillingCalculatorTest {
             referenceTodayDate = "2026-12-15"
         )
 
-        assertEquals(28, breakdown.divisor)
+        assertEquals(30, breakdown.divisor)
         assertEquals(6, breakdown.totalDaysInWindow)
         assertEquals(2, breakdown.approvedAbsenceDaysCount)
         assertEquals(4, breakdown.eligibleDaysCount)
         assertEquals(
-            BillingCalculator.calculateCumulativePackagePoisha(320_000L, 4, 28),
+            BillingCalculator.calculateCumulativePackagePoisha(300_000L, 4, 30),
             breakdown.accumulatedPackageBillPoisha
         )
+        assertEquals(10_000L, breakdown.currentDailyRatePoisha)
         // Approved absence dates have 0 charge
         assertTrue(breakdown.days.first { it.dateIso == "2026-12-12" }.isAbsence)
         assertEquals(0L, breakdown.days.first { it.dateIso == "2026-12-12" }.dailyChargePoisha)
         // Pending absence date is still billed
         assertFalse(breakdown.days.first { it.dateIso == "2026-12-14" }.isAbsence)
         assertTrue(breakdown.days.first { it.dateIso == "2026-12-14" }.dailyChargePoisha > 0L)
+    }
+
+    @Test
+    fun `monthly package daily accrued rate always divides by 30 across 28 29 30 and 31 day months`() {
+        val customer = sampleCustomer(mealStartingDate = "2026-12-01", packagePricePoisha = 300_000L)
+        listOf("2027-02", "2028-02", "2027-04", "2026-12").forEach { month ->
+            val breakdown = BillingCalculator.calculateDailyBillingBreakdown(
+                customer = customer,
+                billingMonth = month,
+                absenceRequests = emptyList(),
+                referenceTodayDate = "$month-10"
+            )
+            assertEquals("Month $month divisor must be 30", 30, breakdown.divisor)
+            assertEquals("Month $month daily rate must be package/30", 10_000L, breakdown.currentDailyRatePoisha)
+            assertEquals("Month $month 10-day accrual", 100_000L, breakdown.accumulatedPackageBillPoisha)
+        }
+    }
+
+    @Test
+    fun `name and phone change request helpers identify request types accurately`() {
+        val nameOnly = com.example.data.model.NameChangeRequest(
+            currentName = "Alice",
+            requestedName = "Alicia",
+            currentPhone = "01711111111",
+            requestedPhone = null
+        )
+        assertTrue(nameOnly.hasNameChange())
+        assertFalse(nameOnly.hasPhoneChange())
+        assertEquals("name", nameOnly.effectiveRequestType())
+
+        val phoneOnly = com.example.data.model.NameChangeRequest(
+            currentName = "Alice",
+            requestedName = "Alice",
+            currentPhone = "01711111111",
+            requestedPhone = "01822222222"
+        )
+        assertFalse(phoneOnly.hasNameChange())
+        assertTrue(phoneOnly.hasPhoneChange())
+        assertEquals("phone", phoneOnly.effectiveRequestType())
+
+        val both = com.example.data.model.NameChangeRequest(
+            currentName = "Alice",
+            requestedName = "Alicia",
+            currentPhone = "01711111111",
+            requestedPhone = "01822222222"
+        )
+        assertTrue(both.hasNameChange())
+        assertTrue(both.hasPhoneChange())
+        assertEquals("both", both.effectiveRequestType())
     }
 
     @Test
@@ -720,5 +772,145 @@ class BillingCalculatorTest {
             mealsSkippedCount = 3
         )
         assertEquals(8_533L, deduction3200)
+    }
+
+    @Test
+    fun `reactivated customer isolates same-month locked closure bill and pre-reactivation carryover`() {
+        val reactivatedAt = Timestamp(2_000L, 0)
+        val preReactTs = Timestamp(1_000L, 0)
+        val postReactTs = Timestamp(3_000L, 0)
+
+        val reactivatedCustomer = CustomerProfile(
+            id = "cust_react",
+            userId = "cust_react",
+            fullName = "Reactivated Member",
+            phone = "+8801712345679",
+            packageId = "pkg_3000",
+            packageName = "Standard 3000",
+            packagePricePoisha = 300_000L, // ৳100/day
+            joiningDate = "2027-01-15",
+            mealStartingDate = "2027-01-15",
+            status = "active",
+            reactivatedAt = reactivatedAt
+        )
+
+        // Prior month unpaid cycle AND same-month locked closure cycle from previous membership
+        val historicalCycles = listOf(
+            BillingCycle(
+                id = "cust_react_2026-12",
+                customerId = "cust_react",
+                billingMonth = "2026-12",
+                packagePricePoisha = 300_000L,
+                finalBillPoisha = 300_000L,
+                totalPaidPoisha = 100_000L,
+                remainingDuePoisha = 200_000L,
+                locked = true,
+                createdAt = preReactTs,
+                updatedAt = preReactTs
+            ),
+            BillingCycle(
+                id = "cust_react_2027-01",
+                customerId = "cust_react",
+                billingMonth = "2027-01",
+                packagePricePoisha = 100_000L,
+                finalBillPoisha = 100_000L,
+                totalPaidPoisha = 50_000L,
+                remainingDuePoisha = 50_000L,
+                locked = true,
+                closureBill = true,
+                createdAt = preReactTs,
+                updatedAt = preReactTs
+            )
+        )
+
+        val entries = listOf(
+            ExtraFoodEntry(
+                id = "ef_old",
+                customerId = "cust_react",
+                billingMonth = "2027-01",
+                entryDate = "2027-01-05",
+                foodName = "Old Kebab",
+                quantity = 1,
+                unitPricePoisha = 5_000L,
+                totalPricePoisha = 5_000L,
+                status = "recorded",
+                createdAt = preReactTs
+            ),
+            ExtraFoodEntry(
+                id = "ef_new",
+                customerId = "cust_react",
+                billingMonth = "2027-01",
+                entryDate = "2027-01-16",
+                foodName = "Fresh Egg",
+                quantity = 1,
+                unitPricePoisha = 3_000L,
+                totalPricePoisha = 3_000L,
+                status = "recorded",
+                createdAt = postReactTs
+            )
+        )
+
+        val payments = listOf(
+            PaymentRecord(
+                id = "pay_old",
+                customerId = "cust_react",
+                billingMonth = "2027-01",
+                amountPoisha = 50_000L,
+                paymentMethod = "cash",
+                paymentType = "partial",
+                paymentDate = "2027-01-08",
+                status = "verified",
+                createdAt = preReactTs
+            ),
+            PaymentRecord(
+                id = "pay_new",
+                customerId = "cust_react",
+                billingMonth = "2027-01",
+                amountPoisha = 10_000L,
+                paymentMethod = "bkash",
+                paymentType = "partial",
+                paymentDate = "2027-01-16",
+                status = "verified",
+                createdAt = postReactTs
+            )
+        )
+
+        // Pre-reactivation locked closure doc must NOT be selected as the active billing cycle
+        assertNull(BillingCalculator.activeBillingCycleForMonth(reactivatedCustomer, historicalCycles, "2027-01"))
+
+        // Pre-reactivation month (2026-12) must NOT be pulled into customerActiveMonths
+        val activeMonths = BillingCalculator.customerActiveMonths(
+            customer = reactivatedCustomer,
+            extraMonths = listOf("2026-12", "2027-01"),
+            referenceMonth = "2027-01",
+            minimumBillingMonth = "2026-12",
+            maximumBillingMonth = "2027-01"
+        )
+        assertEquals(listOf("2027-01"), activeMonths)
+
+        val statements = BillingCalculator.computeCustomerMonthlyStatements(
+            customer = reactivatedCustomer,
+            extraFoodEntries = entries,
+            absenceRequests = emptyList(),
+            payments = payments,
+            billingCycles = historicalCycles,
+            daysInMonthBase = 30,
+            referenceTodayDate = "2027-01-17",
+            referenceMonth = "2027-01",
+            minimumBillingMonth = "2026-12",
+            maximumBillingMonth = "2027-01"
+        )
+
+        assertEquals(listOf("2027-01"), statements.keys.toList())
+        val jan = statements["2027-01"]!!
+        assertFalse(jan.locked)
+        assertFalse(jan.closureBill)
+        assertEquals(0L, jan.openingFoodBalancePoisha)
+        // Jan 15, 16, 17 = 3 days * ৳100 = ৳300 (30,000 poisha) + ৳30 fresh egg = 33,000 poisha
+        assertEquals(30_000L, jan.adjustedPackageBillPoisha)
+        assertEquals(3_000L, jan.approvedExtraFoodPoisha)
+        assertEquals(33_000L, jan.totalBillPoisha)
+        assertEquals(10_000L, jan.totalPaymentsReceivedPoisha)
+        assertEquals(23_000L, jan.remainingDuePoisha)
     }
 }

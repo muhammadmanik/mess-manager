@@ -44,6 +44,10 @@ import com.example.data.model.MessSettings
 import com.example.data.model.PaymentRecord
 import com.example.data.model.SecurityDeposit
 import com.example.ui.components.IsoDatePickerField
+import com.example.ui.components.messDangerButtonColors
+import com.example.ui.components.messFilterChipBorder
+import com.example.ui.components.messFilterChipColors
+import com.example.ui.components.messSwitchColors
 import com.example.ui.theme.DangerLight
 import com.example.ui.theme.EmeraldLight
 import com.example.ui.theme.SemanticDanger
@@ -140,7 +144,9 @@ fun EditSecurityDepositDialog(
                         FilterChip(
                             selected = paymentMethod == m,
                             onClick = { paymentMethod = m },
-                            label = { Text(MessLabels.paymentMethod(m, isBangla)) }
+                            label = { Text(MessLabels.paymentMethod(m, isBangla)) },
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = true, selected = paymentMethod == m)
                         )
                     }
                 }
@@ -228,7 +234,8 @@ fun SecurityDepositRefundDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
-                    color = EmeraldLight.copy(alpha = 0.55f),
+                    color = EmeraldLight,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -274,7 +281,9 @@ fun SecurityDepositRefundDialog(
                         FilterChip(
                             selected = refundMethod == m,
                             onClick = { refundMethod = m },
-                            label = { Text(MessLabels.paymentMethod(m, isBangla)) }
+                            label = { Text(MessLabels.paymentMethod(m, isBangla)) },
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = true, selected = refundMethod == m)
                         )
                     }
                 }
@@ -543,7 +552,8 @@ fun CloseMembershipDialog(
                 // Separate Security Deposit Refund option
                 if (remainingDeposit > 0L) {
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -567,7 +577,8 @@ fun CloseMembershipDialog(
                                 }
                                 Switch(
                                     checked = refundDepositNow,
-                                    onCheckedChange = { refundDepositNow = it }
+                                    onCheckedChange = { refundDepositNow = it },
+                                    colors = messSwitchColors()
                                 )
                             }
                             if (refundDepositNow) {
@@ -585,7 +596,9 @@ fun CloseMembershipDialog(
                                         FilterChip(
                                             selected = refundMethod == m,
                                             onClick = { refundMethod = m },
-                                            label = { Text(MessLabels.paymentMethod(m, isBangla)) }
+                                            label = { Text(MessLabels.paymentMethod(m, isBangla)) },
+                                            colors = messFilterChipColors(),
+                                            border = messFilterChipBorder(enabled = true, selected = refundMethod == m)
                                         )
                                     }
                                 }
@@ -625,7 +638,7 @@ fun CloseMembershipDialog(
                     )
                 },
                 enabled = !isBusy && leavingDateValid && depositValid,
-                colors = ButtonDefaults.buttonColors(containerColor = SemanticDanger),
+                colors = messDangerButtonColors(),
                 modifier = Modifier.testTag("close_membership_confirm_button")
             ) {
                 Text(tr("Close & Lock Bill", "সদস্যপদ সমাপ্ত করুন", isBangla))

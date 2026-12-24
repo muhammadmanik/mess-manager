@@ -222,8 +222,12 @@ class AdminDashboardAllTimeAndMonthNavTest {
         assertEquals(0L, c1Total.remainingDuePoisha)
         assertEquals(5_305_000L - expectedC1Bill, c1Total.advanceCreditPoisha)
 
-        // c2 closed on 2027-02-15 -> Jan full (300,000) + Feb closure 15/28 days (160,714) = 460,714
-        val expectedC2Pkg = 300_000L + BillingCalculator.calculateCumulativePackagePoisha(300_000L, 15, 28)
+        // c2 closed on 2027-02-15 -> Jan full (300,000) + Feb closure 15/30 days (150,000) = 450,000
+        val expectedC2Pkg = 300_000L + BillingCalculator.calculateCumulativePackagePoisha(
+            300_000L,
+            15,
+            BillingCalculator.MONTHLY_PACKAGE_DIVISOR
+        )
         assertEquals(expectedC2Pkg, c2Total.totalPackageRevenuePoisha)
         assertEquals(expectedC2Pkg, c2Total.remainingDuePoisha)
         assertEquals(0L, c2Total.advanceCreditPoisha)

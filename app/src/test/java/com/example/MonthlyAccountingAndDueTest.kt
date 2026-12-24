@@ -107,7 +107,7 @@ class MonthlyAccountingAndDueTest {
             referenceTodayDate = "2026-12-20"
         )
         assertEquals(15, decClosed.eligibleBillingDays)
-        assertEquals(145_161L, decClosed.adjustedPackageBillPoisha)
+        assertEquals(150_000L, decClosed.adjustedPackageBillPoisha)
 
         // Closed in Dec 2026 -> 0 days and ৳0 in Jan 2027 (no 1-day phantom charge)
         val janClosed = BillingCalculator.computeCustomerMonthSummary(

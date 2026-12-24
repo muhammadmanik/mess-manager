@@ -38,8 +38,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.ExtraFoodDraftItem
 import com.example.data.model.RecentCustomItem
-import com.example.ui.theme.EmeraldBg
 import com.example.ui.theme.SemanticDanger
+import com.example.ui.theme.SurfaceSecondary
 import com.example.util.BillingCalculator
 import com.example.util.MessLabels
 import com.example.util.tr
@@ -142,7 +142,7 @@ fun RecentCustomItemRowCard(
 
     MessCard(
         onClick = { if (enabled && selectedQty < 50L) onIncrement() },
-        containerColor = if (isSelected) EmeraldBg else MaterialTheme.colorScheme.surface,
+        containerColor = if (isSelected) SurfaceSecondary else MaterialTheme.colorScheme.surface,
         borderColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
         modifier = modifier.testTag(testTag)
     ) {
@@ -216,8 +216,8 @@ fun SelectedDraftItemsCard(
     modifier: Modifier = Modifier
 ) {
     MessCard(
-        containerColor = EmeraldBg.copy(alpha = 0.35f),
-        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+        containerColor = SurfaceSecondary,
+        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
         modifier = modifier
     ) {
         Text(

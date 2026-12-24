@@ -56,6 +56,7 @@ import com.example.ui.components.CustomerAvatar
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MessCard
 import com.example.ui.components.StatusBadge
+import com.example.ui.components.messDangerButtonColors
 import com.example.ui.theme.SemanticDanger
 import com.example.ui.viewmodel.AdminDashboardData
 import com.example.ui.viewmodel.AdminViewModel
@@ -633,7 +634,7 @@ fun AdminExtraBillEntriesScreen(
                         }
                     },
                     enabled = !isBusy,
-                    colors = ButtonDefaults.buttonColors(containerColor = SemanticDanger),
+                    colors = messDangerButtonColors(),
                     modifier = Modifier.testTag("confirm_delete_extra_list_button")
                 ) {
                     Text(tr("Delete", "মুছুন", isBangla))

@@ -23,9 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -41,7 +39,6 @@ import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.EventBusy
 import androidx.compose.material.icons.outlined.Fastfood
-import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Notifications
@@ -50,13 +47,10 @@ import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.RestaurantMenu
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -102,7 +96,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -122,7 +115,6 @@ import com.example.ui.components.SectionHeader
 import com.example.ui.components.SharedMonthSelectorBar
 import com.example.ui.components.SharedOlderMonthSelectorDialog
 import com.example.ui.components.StatusBadge
-import com.example.ui.theme.DangerLight
 import com.example.ui.theme.EmeraldBg
 import com.example.ui.theme.EmeraldLight
 import com.example.ui.theme.InfoLight
@@ -145,7 +137,6 @@ enum class AdminSection(val icon: ImageVector) {
     PACKAGES(Icons.Outlined.Inventory2),
     MENU(Icons.Outlined.RestaurantMenu),
     ABSENCES(Icons.Outlined.EventBusy),
-    BILLING(Icons.AutoMirrored.Outlined.ReceiptLong),
     PAYMENTS(Icons.Outlined.Payments),
     DAILY_ENTRIES(Icons.AutoMirrored.Outlined.ReceiptLong),
     EXTRA_ENTRIES(Icons.Outlined.Fastfood),
@@ -159,7 +150,6 @@ private fun AdminSection.label(isBangla: Boolean): String = when (this) {
     AdminSection.PACKAGES -> tr("Packages", "প্যাকেজ", isBangla)
     AdminSection.MENU -> tr("Food Menu", "খাবারের মেনু", isBangla)
     AdminSection.ABSENCES -> tr("Absence Requests", "ছুটির আবেদন", isBangla)
-    AdminSection.BILLING -> tr("Daily Billing", "দৈনিক বিলিং", isBangla)
     AdminSection.PAYMENTS -> tr("Payments", "পেমেন্ট", isBangla)
     AdminSection.DAILY_ENTRIES -> tr("Daily Entries", "দৈনিক এন্ট্রি", isBangla)
     AdminSection.EXTRA_ENTRIES -> tr("Extra Entries", "অতিরিক্ত এন্ট্রি", isBangla)
@@ -173,7 +163,6 @@ fun AdminPortal(
     viewModel: AdminViewModel,
     initialIsBangla: Boolean = false,
     appUpdateManager: AppUpdateManager? = null,
-    onSwitchToMemberPreview: () -> Unit,
     onBanglaChange: (Boolean) -> Unit = {},
     onSignOut: () -> Unit
 ) {
@@ -184,6 +173,7 @@ fun AdminPortal(
 
     var currentSection by remember { mutableStateOf(AdminSection.DASHBOARD) }
     var selectedCustomerId by remember { mutableStateOf<String?>(null) }
+    var selectedCustomerInitialTabKey by remember { mutableStateOf<String?>(null) }
     var showNotifications by remember { mutableStateOf(false) }
     var approvingCustomerFromNotif by remember { mutableStateOf<CustomerProfile?>(null) }
 
@@ -196,7 +186,6 @@ fun AdminPortal(
     val dailyEntriesListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val extraEntriesListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val absencesListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
-    val billingListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val paymentsListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     val reportsListState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
 
@@ -260,10 +249,7 @@ fun AdminPortal(
                             }
                         }
                         HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-                        val visibleNavSections = remember {
-                            AdminSection.entries.filter { it != AdminSection.BILLING }
-                        }
-                        visibleNavSections.forEach { sec ->
+                        AdminSection.entries.forEach { sec ->
                             NavigationDrawerItem(
                                 selected = selectedCustomerId == null && currentSection == sec,
                                 onClick = {
@@ -298,15 +284,12 @@ fun AdminPortal(
         ) {
             Row(modifier = Modifier.fillMaxSize()) {
                 if (isWide) {
-                    val visibleRailSections = remember {
-                        AdminSection.entries.filter { it != AdminSection.BILLING }
-                    }
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface,
                         modifier = Modifier.fillMaxHeight()
                     ) {
                         Spacer(modifier = Modifier.height(12.dp))
-                        visibleRailSections.forEach { sec ->
+                        AdminSection.entries.forEach { sec ->
                             NavigationRailItem(
                                 selected = selectedCustomerId == null && currentSection == sec,
                                 onClick = {
@@ -363,15 +346,6 @@ fun AdminPortal(
                                 }
                             },
                             actions = {
-                                IconButton(
-                                    onClick = onSwitchToMemberPreview,
-                                    modifier = Modifier.testTag("preview_member_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Visibility,
-                                        contentDescription = tr("Preview Member View", "সদস্য প্রিভিউ", isBangla)
-                                    )
-                                }
                                 val unread = data?.unreadNotificationsCount ?: 0
                                 IconButton(
                                     onClick = { showNotifications = true },
@@ -474,7 +448,11 @@ fun AdminPortal(
                                             isBangla = isBangla,
                                             isBusy = isBusy,
                                             viewModel = viewModel,
-                                            onBack = { selectedCustomerId = null }
+                                            initialTabKey = selectedCustomerInitialTabKey,
+                                            onBack = {
+                                                selectedCustomerId = null
+                                                selectedCustomerInitialTabKey = null
+                                            }
                                         )
                                     } else {
                                         when (currentSection) {
@@ -487,6 +465,7 @@ fun AdminPortal(
                                                 onSelectAllTime = viewModel::selectAllTime,
                                                 onNavigate = {
                                                     selectedCustomerId = null
+                                                    selectedCustomerInitialTabKey = null
                                                     currentSection = it
                                                 },
                                                 onReviewAbsence = { req, approve ->
@@ -499,6 +478,11 @@ fun AdminPortal(
                                                     )
                                                 },
                                                 onOpenCustomerDetail = { custId ->
+                                                    selectedCustomerInitialTabKey = null
+                                                    selectedCustomerId = custId
+                                                },
+                                                onOpenCustomerRequests = { custId ->
+                                                    selectedCustomerInitialTabKey = "requests"
                                                     selectedCustomerId = custId
                                                 }
                                             )
@@ -531,17 +515,6 @@ fun AdminPortal(
                                                  onSelectAllTime = viewModel::selectAllTime,
                                                  listState = absencesListState
                                              )
-                                            AdminSection.BILLING -> AdminBillingScreen(
-                                                data = d,
-                                                isBangla = isBangla,
-                                                isBusy = isBusy,
-                                                viewModel = viewModel,
-                                                onOpenCustomerDetail = { selectedCustomerId = it },
-                                                onSelectMonth = viewModel::selectDashboardMonth,
-                                                onReturnToCurrentMonth = viewModel::selectCurrentMonth,
-                                                onSelectAllTime = viewModel::selectAllTime,
-                                                listState = billingListState
-                                            )
                                             AdminSection.PAYMENTS -> AdminPaymentsScreen(
                                                 data = d,
                                                 isBangla = isBangla,
@@ -592,7 +565,6 @@ fun AdminPortal(
                                                     appUpdateManager?.startUpdateDownload()
                                                 },
                                                 onCancelUpdateDownload = { appUpdateManager?.cancelDownload() },
-                                                onSwitchToMemberPreview = onSwitchToMemberPreview,
                                                 onSignOut = onSignOut
                                             )
                                         }
@@ -1005,8 +977,8 @@ fun SharedPeriodBannerCard(
 
     MessCard(
         modifier = modifier,
-        containerColor = if (isHistoricalSelected) InfoLight.copy(alpha = 0.35f) else EmeraldLight.copy(alpha = 0.35f),
-        borderColor = if (isHistoricalSelected) SemanticInfo.copy(alpha = 0.4f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+        containerColor = if (isHistoricalSelected) InfoLight else EmeraldLight,
+        borderColor = if (isHistoricalSelected) SemanticInfo.copy(alpha = 0.55f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1153,7 +1125,8 @@ fun AdminDashboardOverview(
     onSelectAllTime: () -> Unit = {},
     onNavigate: (AdminSection) -> Unit,
     onReviewAbsence: (AbsenceRequest, Boolean) -> Unit,
-    onOpenCustomerDetail: (String) -> Unit
+    onOpenCustomerDetail: (String) -> Unit,
+    onOpenCustomerRequests: (String) -> Unit = onOpenCustomerDetail
 ) {
     val activeMonth = data.activeSelectedMonth
     val currentMonth = data.currentReferenceMonth
@@ -1307,6 +1280,46 @@ fun AdminDashboardOverview(
             }
         }
 
+        // 2b. Owner-Only Pending Admin Registration Approval Requests Card
+        if (data.isRootOwner && data.pendingAdminRequestsCount > 0) {
+            item {
+                MessCard(
+                    onClick = { onNavigate(AdminSection.SETTINGS) },
+                    containerColor = InfoLight.copy(alpha = 0.55f),
+                    borderColor = SemanticInfo.copy(alpha = 0.5f),
+                    modifier = Modifier.testTag("dashboard_pending_admin_requests_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = tr(
+                                    "${data.pendingAdminRequestsCount} Admin Request(s) Pending Approval",
+                                    "${data.pendingAdminRequestsCount}টি অ্যাডমিন আবেদন অনুমোদনের অপেক্ষায়",
+                                    isBangla
+                                ),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = tr(
+                                    "Tap to review PIN-verified Admin requests in Settings.",
+                                    "সেটিংসে গিয়ে পিন-যাচাইকৃত অ্যাডমিন আবেদন পর্যালোচনা করুন।",
+                                    isBangla
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Badge { Text(data.pendingAdminRequestsCount.toString()) }
+                    }
+                }
+            }
+        }
+
         // 3. Dynamic Absent Requests Summary Card (Shown Only When Pending Requests > 0)
         if (data.pendingAbsenceRequests.isNotEmpty()) {
             item {
@@ -1340,6 +1353,54 @@ fun AdminDashboardOverview(
                             )
                         }
                         Badge { Text(pendingCount.toString()) }
+                    }
+                }
+            }
+        }
+
+        // 3b. Dynamic Profile Change Requests Card (Shown Only When Pending > 0)
+        if (data.pendingNameChangeCount > 0) {
+            item {
+                val pendingReq = remember(data.nameChangeRequests) {
+                    data.nameChangeRequests.firstOrNull { it.status.equals("pending", ignoreCase = true) }
+                }
+                val reqCount = data.pendingNameChangeCount
+                MessCard(
+                    onClick = {
+                        val targetId = pendingReq?.customerId?.takeIf { it.isNotBlank() }
+                        if (targetId != null) {
+                            onOpenCustomerRequests(targetId)
+                        } else {
+                            onNavigate(AdminSection.CUSTOMERS)
+                        }
+                    },
+                    containerColor = InfoLight.copy(alpha = 0.55f),
+                    borderColor = SemanticInfo.copy(alpha = 0.5f),
+                    modifier = Modifier.testTag("dashboard_profile_change_requests_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = tr("Profile Change Requests", "নাম ও নম্বর পরিবর্তনের আবেদন", isBangla),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            val countText = if (reqCount == 1) {
+                                tr("1 Pending Request", "১টি অপেক্ষমান আবেদন", isBangla)
+                            } else {
+                                tr("$reqCount Pending Requests", "${reqCount}টি অপেক্ষমান আবেদন", isBangla)
+                            }
+                            Text(
+                                text = "$countText • ${tr("Tap to review name or mobile number changes.", "নাম বা মোবাইল নম্বর পরিবর্তনের আবেদন পর্যালোচনা করতে ট্যাপ করুন।", isBangla)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Badge { Text(reqCount.toString()) }
                     }
                 }
             }
@@ -1461,8 +1522,8 @@ fun AdminDashboardOverview(
                 if (displayDailyBillsPoisha > 0L || data.dailyItemizedCustomersCount > 0) {
                     MessCard(
                         onClick = { onNavigate(AdminSection.DAILY_ENTRIES) },
-                        containerColor = EmeraldLight.copy(alpha = 0.35f),
-                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                        containerColor = EmeraldLight,
+                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
                         modifier = Modifier.testTag("dashboard_kpi_daily_bills")
                     ) {
                         Row(
@@ -1498,8 +1559,8 @@ fun AdminDashboardOverview(
         item {
             MessCard(
                 onClick = { onNavigate(AdminSection.REPORTS) },
-                containerColor = InfoLight.copy(alpha = 0.45f),
-                borderColor = SemanticInfo.copy(alpha = 0.35f)
+                containerColor = InfoLight,
+                borderColor = SemanticInfo.copy(alpha = 0.5f)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1589,7 +1650,7 @@ fun AdminDashboardOverview(
         } else {
             items(recentPayments, key = { it.id }) { p ->
                 val isDeposit = !BillingCalculator.isFoodBillPayment(p)
-                val linkedCustomer = data.customerById(p.customerId ?: p.userId)
+                val linkedCustomer = data.customerById(p.customerId)
                 MessCard(
                     onClick = {
                         if (linkedCustomer != null) {
@@ -1598,8 +1659,8 @@ fun AdminDashboardOverview(
                             onNavigate(AdminSection.REPORTS)
                         }
                     },
-                    containerColor = if (isDeposit) InfoLight.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surface,
-                    borderColor = if (isDeposit) SemanticInfo.copy(alpha = 0.3f) else MaterialTheme.colorScheme.outline
+                    containerColor = if (isDeposit) InfoLight else MaterialTheme.colorScheme.surface,
+                    borderColor = if (isDeposit) SemanticInfo.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1648,58 +1709,5 @@ fun AdminDashboardOverview(
             onSelectCurrentMonth = onReturnToCurrentMonth,
             onDismiss = { showOlderMonthDialog = false }
         )
-    }
-}
-
-@Composable
-fun ForwardMonthSelectorRow(
-    months: List<String>,
-    selectedMonth: String,
-    isBangla: Boolean,
-    onSelectMonth: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    chipTagPrefix: String = "dashboard_month_chip"
-) {
-    val listState = rememberLazyListState()
-    LaunchedEffect(selectedMonth, months) {
-        val index = months.indexOf(selectedMonth)
-        if (index >= 0) {
-            listState.animateScrollToItem(index)
-        }
-    }
-    LazyRow(
-        state = listState,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        items(months, key = { it }) { month ->
-            val isSelected = month == selectedMonth
-            Surface(
-                onClick = { onSelectMonth(month) },
-                shape = RoundedCornerShape(50),
-                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                ),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("${chipTagPrefix}_$month")
-            ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = BillingCalculator.formatMonthLabel(month, isBangla),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-        }
     }
 }

@@ -54,15 +54,20 @@ service cloud.firestore {
       return data.uid is string && data.uid == uid && data.uid.size() >= 1 && data.uid.size() <= 128 &&
              data.label is string && data.label.size() >= 1 && data.label.size() <= 100 &&
              (!('email' in data) || (data.email is string && data.email.size() <= 150)) &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
              data.addedBy is string && data.addedBy == request.auth.uid &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
     function isValidUser(data, userId) {
+      let pUrl = data.get('profileImageUrl', '');
+      let pId = data.get('profileImagePublicId', '');
       return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
              data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
              (!('email' in data) || (data.email is string && data.email.size() <= 150)) &&
              (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+             pUrl is string && pUrl.size() <= 1024 && (pUrl == '' || pUrl.matches('^https://.*')) &&
+             pId is string && pId.size() <= 256 &&
              data.role in ['admin', 'customer'] &&
              data.language in ['en', 'bn'] &&
              data.status in ['pending', 'active', 'inactive', 'rejected', 'closed'] &&
@@ -383,6 +388,30 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidAdminRegistrationConfig(data) {
+      return data.pinHash is string && data.pinHash.size() == 64 && data.pinHash.matches('^[a-fA-F0-9]{64}$') &&
+             data.pinLength is int && data.pinLength >= 4 && data.pinLength <= 12 &&
+             data.updatedBy is string && data.updatedBy == request.auth.uid && data.updatedBy.size() <= 128 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAdminRegistrationRequest(data, requestId) {
+      let pUrl = data.get('profileImageUrl', '');
+      let pId = data.get('profileImagePublicId', '');
+      return data.userId is string && data.userId == requestId && data.userId.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 150)) &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+             pUrl is string && pUrl.size() <= 1024 && (pUrl == '' || pUrl.matches('^https://.*')) &&
+             pId is string && pId.size() <= 256 &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
+             (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300)) &&
+             (!('reviewedAt' in data) || (data.reviewedAt is timestamp && data.reviewedAt <= request.time)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     match /admins/{uid} {
       allow get: if isSignedIn() && (request.auth.uid == uid || isRootOwner());
       allow list: if isRootOwner();
@@ -391,12 +420,56 @@ service cloud.firestore {
                        uid != request.auth.uid &&
                        isValidAdminRecord(incoming(), uid) &&
                        incoming().keys().hasAll(['uid', 'label', 'addedBy', 'createdAt']) &&
-                       incoming().keys().hasOnly(['uid', 'label', 'email', 'addedBy', 'createdAt']) &&
-                       exists(/databases/$(database)/documents/customers/$(uid)) &&
-                       get(/databases/$(database)/documents/customers/$(uid)).data.userId == uid &&
-                       get(/databases/$(database)/documents/customers/$(uid)).data.status == 'active';
+                       incoming().keys().hasOnly(['uid', 'label', 'email', 'phone', 'addedBy', 'createdAt']) &&
+                       (
+                         (
+                           exists(/databases/$(database)/documents/customers/$(uid)) &&
+                           get(/databases/$(database)/documents/customers/$(uid)).data.userId == uid &&
+                           get(/databases/$(database)/documents/customers/$(uid)).data.status == 'active'
+                         ) || (
+                           exists(/databases/$(database)/documents/admin_requests/$(uid)) &&
+                           getAfter(/databases/$(database)/documents/admin_requests/$(uid)).data.status == 'approved'
+                         )
+                       );
       allow update: if false;
       allow delete: if isRootOwner() && uid != request.auth.uid;
+    }
+
+    match /admin_requests/{requestId} {
+      allow get: if isSignedIn() && (request.auth.uid == requestId || isRootOwner());
+      allow list: if isRootOwner();
+      allow create: if isOwner(requestId) &&
+                       isValidId(requestId) &&
+                       isValidAdminRegistrationRequest(incoming(), requestId) &&
+                       incoming().status == 'pending' &&
+                       !('reviewedBy' in incoming()) &&
+                       !('reviewedAt' in incoming()) &&
+                       !('rejectionReason' in incoming()) &&
+                       incoming().keys().hasAll(['userId', 'fullName', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'fullName', 'email', 'phone', 'profileImageUrl', 'profileImagePublicId', 'status', 'createdAt', 'updatedAt']);
+      allow update: if (
+                         isRootOwner() &&
+                         isValidId(requestId) &&
+                         isValidAdminRegistrationRequest(incoming(), requestId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().status in ['approved', 'rejected'] &&
+                         incoming().reviewedBy == request.auth.uid &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedAt', 'rejectionReason', 'updatedAt'])
+                       ) || (
+                         isOwner(requestId) &&
+                         isValidId(requestId) &&
+                         existing().status == 'rejected' &&
+                         isValidAdminRegistrationRequest(incoming(), requestId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().status == 'pending' &&
+                         !('reviewedBy' in incoming()) &&
+                         !('reviewedAt' in incoming()) &&
+                         !('rejectionReason' in incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'email', 'phone', 'profileImageUrl', 'profileImagePublicId', 'status', 'reviewedBy', 'reviewedAt', 'rejectionReason', 'updatedAt'])
+                       );
+      allow delete: if false;
     }
 
     match /users/{userId} {
@@ -406,7 +479,7 @@ service cloud.firestore {
                        isValidId(userId) &&
                        isValidUser(incoming(), userId) &&
                        incoming().keys().hasAll(['userId', 'fullName', 'role', 'language', 'status', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'fullName', 'email', 'phone', 'role', 'language', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'fullName', 'email', 'phone', 'profileImageUrl', 'profileImagePublicId', 'role', 'language', 'status', 'createdAt', 'updatedAt']) &&
                        (isRootOwner() || (isAdmin() && incoming().role == 'customer') || (isOwner(userId) && incoming().role == 'customer' && incoming().status == 'pending'));
       allow update: if isSignedIn() &&
                        isValidId(userId) &&
@@ -418,7 +491,7 @@ service cloud.firestore {
                          existing().status != 'closed' &&
                          incoming().role == existing().role &&
                          incoming().status == existing().status &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'email', 'language', 'updatedAt']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'email', 'profileImageUrl', 'profileImagePublicId', 'language', 'updatedAt']) &&
                          (!('email' in incoming()) || (('email' in existing() && incoming().email == existing().email) || (request.auth.token.get('email_verified', false) == true && incoming().email == request.auth.token.get('email', ''))))
                        ) || (
                          isOwner(userId) &&
@@ -1114,10 +1187,31 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    function isValidPhoneIndex(data, phoneDigits) {
+      let authEmail = data.get('authEmail', '');
+      return phoneDigits.matches('^[1-9][0-9]{7,14}$') &&
+             data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 30 &&
+             (!('authEmail' in data) || (authEmail is string && authEmail.size() <= 150 && authEmail.matches('^[1-9][0-9]{7,14}@phone\\.messmanager\\.app$'))) &&
+             (!('active' in data) || data.active is bool) &&
+             (!('createdAt' in data) || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
     match /phone_index/{phoneDigits} {
-      allow get: if isSignedIn();
+      // Exact-key get only so pre-auth phone login can resolve updated authEmail / deactivated numbers without allowing enumeration.
+      allow get: if phoneDigits.matches('^[1-9][0-9]{7,14}$');
       allow list: if false;
-      allow create, delete: if isSignedIn() && (isAdmin() || request.resource.data.uid == request.auth.uid || resource.data.uid == request.auth.uid);
+      allow create: if isSignedIn() &&
+                       isValidPhoneIndex(incoming(), phoneDigits) &&
+                       incoming().keys().hasAll(['uid', 'phone']) &&
+                       incoming().keys().hasOnly(['uid', 'phone', 'authEmail', 'active', 'createdAt', 'updatedAt']) &&
+                       (isAdmin() || incoming().uid == request.auth.uid);
+      allow update: if isSignedIn() &&
+                       isValidPhoneIndex(incoming(), phoneDigits) &&
+                       incoming().keys().hasOnly(['uid', 'phone', 'authEmail', 'active', 'createdAt', 'updatedAt']) &&
+                       (isAdmin() || (existing().uid == request.auth.uid && incoming().uid == request.auth.uid));
+      allow delete: if isSignedIn() && (isAdmin() || existing().uid == request.auth.uid);
     }
 
     match /customer_codes/{code} {
@@ -1166,6 +1260,16 @@ service cloud.firestore {
                                isValidPaymentAccounts(incoming()) &&
                                incoming().keys().hasAll(['updatedBy', 'updatedAt']) &&
                                incoming().keys().hasOnly(['bkashNumber', 'nagadNumber', 'rocketNumber', 'bankAccountNumber', 'bankName', 'bankBranch', 'accountHolderName', 'updatedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /app_config/admin_registration {
+      allow get: if isSignedIn();
+      allow list: if isRootOwner();
+      allow create, update: if isRootOwner() &&
+                               isValidAdminRegistrationConfig(incoming()) &&
+                               incoming().keys().hasAll(['pinHash', 'pinLength', 'updatedBy', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['pinHash', 'pinLength', 'updatedBy', 'updatedAt']);
       allow delete: if false;
     }
   }

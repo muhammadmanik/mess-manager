@@ -20,12 +20,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
@@ -36,8 +33,6 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddCircleOutline
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.EventBusy
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
@@ -45,26 +40,18 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.RestaurantMenu
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -76,7 +63,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -94,12 +80,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.BillingType
 import com.example.data.model.CustomerProfile
 import com.example.data.model.DailyBill
-import com.example.data.model.ExtraFoodDraftItem
 import com.example.data.model.UiState
 import com.example.ui.components.CustomerAvatar
 import com.example.ui.components.DailyBillingBreakdownCard
 import com.example.ui.components.EmptyStateCard
-import com.example.ui.components.IsoDatePickerField
 import com.example.ui.components.MessCard
 import com.example.ui.components.MetricCard
 import com.example.ui.components.SectionHeader
@@ -114,6 +98,8 @@ import com.example.ui.theme.SemanticDanger
 import com.example.ui.theme.SemanticInfo
 import com.example.ui.theme.SemanticSuccess
 import com.example.ui.theme.SemanticWarning
+import com.example.ui.theme.SurfaceSecondary
+import com.example.ui.theme.TextDisabled
 import com.example.ui.theme.WarningLight
 import com.example.ui.viewmodel.CustomerDashboardData
 import com.example.ui.viewmodel.CustomerViewModel
@@ -121,7 +107,6 @@ import com.example.update.AppUpdateManager
 import com.example.util.BillingCalculator
 import com.example.util.MessLabels
 import com.example.util.tr
-import java.util.UUID
 import kotlinx.coroutines.launch
 
 enum class CustomerTab {
@@ -138,6 +123,7 @@ fun CustomerPortal(
     initialIsBangla: Boolean = false,
     appUpdateManager: AppUpdateManager? = null,
     onExitAdminPreview: () -> Unit,
+    onAdminPinVerified: (() -> Unit)? = null,
     onBanglaChange: (Boolean) -> Unit = {},
     onSignOut: () -> Unit
 ) {
@@ -163,6 +149,8 @@ fun CustomerPortal(
     var selectedDailyBillMealType by remember { mutableStateOf("breakfast") }
     var editingDailyBill by remember { mutableStateOf<DailyBill?>(null) }
     var deletingDailyBill by remember { mutableStateOf<DailyBill?>(null) }
+    var pendingSelectedBillingType by remember { mutableStateOf<BillingType?>(null) }
+    var showBillingTypeStepOverride by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -434,24 +422,36 @@ fun CustomerPortal(
                                 }
                             }
                         }
-                        customer.effectiveBillingTypeOrNull() == null &&
-                            customer.packageId.isBlank() &&
-                            customer.initialAdvanceCompleted != true &&
-                            customer.status !in listOf("rejected", "closed") -> {
+                        (showBillingTypeStepOverride && customer.initialAdvanceCompleted == false) ||
+                            (
+                                customer.effectiveBillingTypeOrNull() == null &&
+                                    pendingSelectedBillingType == null &&
+                                    customer.packageId.isBlank() &&
+                                    customer.initialAdvanceCompleted != true &&
+                                    customer.status !in listOf("rejected", "closed")
+                            ) -> {
                             CustomerBillingTypeSelectionScreen(
                                 customer = customer,
                                 packages = data.packages,
                                 isBangla = isBangla,
                                 isSubmitting = isSubmitting,
+                                initialSelectedType = pendingSelectedBillingType ?: customer.effectiveBillingTypeOrNull(),
                                 onSelectBillingType = { chosenType ->
-                                    viewModel.selectInitialBillingType(customer, chosenType)
+                                    pendingSelectedBillingType = chosenType
+                                    showBillingTypeStepOverride = false
                                 },
+                                onVerifyAdminPin = if (onAdminPinVerified != null) {
+                                    { pin, cb -> viewModel.verifyAdminRegistrationPin(pin, cb) }
+                                } else null,
+                                onAdminPinVerified = onAdminPinVerified,
                                 onSignOut = onSignOut
                             )
                         }
                         customer.initialAdvanceCompleted == false -> {
                             val existingDep = data.securityDeposit
-                            val isPendingResubmission = existingDep != null || !customer.profileImageUrl.isNullOrBlank()
+                            val isPendingResubmission = customer.depositRequestStatus == "rejected" ||
+                                (customer.effectiveSecurityDepositPoisha() > 0L && existingDep != null)
+                            val activeBillingType = pendingSelectedBillingType ?: customer.effectiveBillingTypeOrNull()
                             CustomerFirstTimeAdvanceScreen(
                                 customer = customer,
                                 packages = data.packages,
@@ -485,6 +485,13 @@ fun CustomerPortal(
                                 } else {
                                     null
                                 },
+                                selectedBillingTypeOverride = activeBillingType,
+                                onBackToPackageSelection = {
+                                    if (pendingSelectedBillingType == null) {
+                                        pendingSelectedBillingType = customer.effectiveBillingTypeOrNull()
+                                    }
+                                    showBillingTypeStepOverride = true
+                                },
                                 onCancelResubmission = null,
                                 onSubmitResubmission = if (isPendingResubmission) {
                                     { chosenType, selectedPkg, amountPoisha, mealStartDate, method, txRef, photoUri ->
@@ -512,7 +519,8 @@ fun CustomerPortal(
                                         mealStartingDate = mealStartDate,
                                         paymentMethod = method,
                                         transactionRef = txRef,
-                                        profileImageUri = photoUri
+                                        profileImageUri = photoUri,
+                                        chosenBillingType = activeBillingType
                                     )
                                 },
                                 onSignOut = onSignOut,
@@ -526,10 +534,22 @@ fun CustomerPortal(
                                 isBangla = isBangla,
                                 isSubmitting = isSubmitting,
                                 onUpdateContact = { name, phone, done ->
-                                    viewModel.updateContact(customer.id, name, phone, done)
+                                    viewModel.submitProfileChangeRequest(
+                                        customer = customer,
+                                        requestedName = name,
+                                        requestedPhone = phone,
+                                        reason = null,
+                                        onDone = done
+                                    )
                                 },
-                                onChangePhoneNumber = { pwd, newP, done ->
-                                    viewModel.changePhoneNumber(pwd, newP, isBangla, done)
+                                onRequestPhoneChange = { newPhone, done ->
+                                    viewModel.submitProfileChangeRequest(
+                                        customer = customer,
+                                        requestedName = customer.fullName,
+                                        requestedPhone = newPhone,
+                                        reason = null,
+                                        onDone = done
+                                    )
                                 },
                                 onToggleLanguage = { viewModel.toggleLanguage(it) },
                                 onSignOut = onSignOut
@@ -768,7 +788,15 @@ fun CustomerPortal(
                                             onCancelUpdateDownload = { appUpdateManager?.cancelDownload() },
                                             onToggleLanguage = viewModel::toggleLanguage,
                                             onUpdateContact = { name, phone, done ->
-                                                if (!isClosed) viewModel.updateContact(customer.id, name, phone, done)
+                                                if (!isClosed) {
+                                                    viewModel.submitProfileChangeRequest(
+                                                        customer = customer,
+                                                        requestedName = name,
+                                                        requestedPhone = phone,
+                                                        reason = null,
+                                                        onDone = done
+                                                    )
+                                                } else done()
                                             },
                                             onUpdateProfilePhoto = if (!isClosed) {
                                                 { uri, done ->
@@ -777,15 +805,18 @@ fun CustomerPortal(
                                                     }
                                                 }
                                             } else null,
-                                            onChangePhoneNumber = { pwd, newP, done ->
-                                                if (!isClosed) viewModel.changePhoneNumber(pwd, newP, isBangla, done)
-                                            },
-                                            onAddDepositClick = { if (!isClosed) showAddDepositDialog = true },
-                                            onRequestNameChange = if (!isClosed) {
-                                                { requestedName, reason, done ->
-                                                    viewModel.submitNameChangeRequest(customer, requestedName, reason, done)
+                                            onRequestPhoneChange = if (!isClosed) {
+                                                { newPhone, done ->
+                                                    viewModel.submitProfileChangeRequest(
+                                                        customer = customer,
+                                                        requestedName = customer.fullName,
+                                                        requestedPhone = newPhone,
+                                                        reason = null,
+                                                        onDone = done
+                                                    )
                                                 }
                                             } else null,
+                                            onAddDepositClick = { if (!isClosed) showAddDepositDialog = true },
                                             onExitAdminPreview = onExitAdminPreview,
                                             onSignOut = onSignOut
                                         )
@@ -1244,8 +1275,8 @@ fun CustomerHomeScreen(
             if (allTime != null) {
                 item {
                     MessCard(
-                        containerColor = EmeraldLight.copy(alpha = 0.28f),
-                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                        containerColor = SurfaceSecondary,
+                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
                         modifier = Modifier.testTag("customer_all_time_summary_card")
                     ) {
                         Text(
@@ -1440,8 +1471,8 @@ fun CustomerHomeScreen(
             if (allTime != null) {
                 item {
                     MessCard(
-                        containerColor = EmeraldLight.copy(alpha = 0.28f),
-                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                        containerColor = SurfaceSecondary,
+                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
                         modifier = Modifier.testTag("customer_all_time_summary_card")
                     ) {
                         Text(
@@ -1485,7 +1516,7 @@ fun CustomerHomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        val effectiveDivisor = (monthSummary?.dailyBreakdown?.divisor ?: data.settings.defaultDaysInMonth.toInt()).coerceIn(28, 31)
+                        val effectiveDivisor = BillingCalculator.MONTHLY_PACKAGE_DIVISOR
                         MetricCard(
                             title = tr("Daily Rate", "দৈনিক প্যাকেজ রেট", isBangla),
                             value = BillingCalculator.formatBdt(
@@ -1632,12 +1663,15 @@ private fun QuickActionTile(
 ) {
     Surface(
         modifier = modifier
-            .alpha(if (enabled) 1f else 0.5f)
             .clip(RoundedCornerShape(12.dp))
             .clickable(enabled = enabled, onClick = onClick),
         shape = RoundedCornerShape(12.dp),
-        color = if (enabled) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        color = if (enabled) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = if (enabled) MaterialTheme.colorScheme.onSurface else TextDisabled,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (enabled) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.outlineVariant
+        )
     ) {
         Column(
             modifier = Modifier.padding(vertical = 14.dp, horizontal = 8.dp),
@@ -1653,7 +1687,7 @@ private fun QuickActionTile(
                 Icon(
                     imageVector = icon,
                     contentDescription = title,
-                    tint = if (enabled) fg else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (enabled) fg else TextDisabled,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -1663,7 +1697,7 @@ private fun QuickActionTile(
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else TextDisabled
             )
         }
     }

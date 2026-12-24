@@ -57,6 +57,8 @@ import com.example.data.model.DailyBill
 import com.example.ui.components.CustomerAvatar
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MessCard
+import com.example.ui.components.messFilterChipBorder
+import com.example.ui.components.messFilterChipColors
 import com.example.ui.customer.DailyBillDetailDialog
 import com.example.ui.customer.DailyBillEditorDialog
 import com.example.ui.customer.DeleteDailyBillConfirmDialog
@@ -268,6 +270,7 @@ fun AdminDailyBillEntriesScreen(
                         val isLocked = data.billingCycles.any {
                             it.customerId == bill.effectiveCustomerId() &&
                                 it.billingMonth == bill.billingMonth &&
+                                (selectedCustomer == null || !BillingCalculator.isPreReactivationBillingCycle(selectedCustomer, it)) &&
                                 it.locked
                         }
                         val canModify = !isBusy && selectedCustomer != null && selectedCustomer.status != "closed" && !isLocked
@@ -496,6 +499,7 @@ fun AdminDailyBillEntriesScreen(
                                 val isLocked = data.billingCycles.any {
                                     it.customerId == bill.effectiveCustomerId() &&
                                         it.billingMonth == bill.billingMonth &&
+                                        (linkedCust == null || !BillingCalculator.isPreReactivationBillingCycle(linkedCust, it)) &&
                                         it.locked
                                 }
                                 val canModify = !isBusy && linkedCust != null && linkedCust.status != "closed" && !isLocked
@@ -530,7 +534,9 @@ fun AdminDailyBillEntriesScreen(
                             leadingIcon = {
                                 CustomerAvatar(name = c.fullName, imageUrl = c.profileImageUrl, size = 24.dp)
                             },
-                            label = { Text(c.fullName) }
+                            label = { Text(c.fullName) },
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = true, selected = chosen.id == c.id)
                         )
                     }
                 }
@@ -552,6 +558,7 @@ fun AdminDailyBillEntriesScreen(
         val isMonthLocked = data.billingCycles.any {
             it.customerId == bill.effectiveCustomerId() &&
                 it.billingMonth == bill.billingMonth &&
+                (linkedCust == null || !BillingCalculator.isPreReactivationBillingCycle(linkedCust, it)) &&
                 it.locked
         }
         val canModify = !isBusy && linkedCust != null && linkedCust.status != "closed" && !isMonthLocked

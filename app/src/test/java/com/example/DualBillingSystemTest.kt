@@ -68,7 +68,7 @@ class DualBillingSystemTest {
             status = "active",
             billingType = null
         )
-        assertEquals(BillingType.MONTHLY_PACKAGE, legacyWithPackage.effectiveBillingTypeOrNull())
+        assertNull(legacyWithPackage.effectiveBillingTypeOrNull())
         assertEquals(BillingType.MONTHLY_PACKAGE, legacyWithPackage.effectiveBillingType())
         assertTrue(legacyWithPackage.isMonthlyPackage())
 
@@ -416,7 +416,8 @@ class DualBillingSystemTest {
             packageName = "3 Meals",
             packagePricePoisha = 380_000L,
             mealStartingDate = "2027-01-01",
-            status = "active"
+            status = "active",
+            billingType = BillingType.MONTHLY_PACKAGE.key
         )
         val dailyCust = CustomerProfile(
             id = "c_d",

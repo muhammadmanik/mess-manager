@@ -22,6 +22,7 @@ import java.util.TimeZone
 object BillingCalculator {
 
     const val MAX_ELIGIBLE_ABSENCE_DAYS_PER_MONTH = 5
+    const val MONTHLY_PACKAGE_DIVISOR = 30
     const val DAILY_BILLING_EFFECTIVE_DATE = "2026-12-15"
     const val MINIMUM_ACTIVE_BILLING_MONTH = "2026-12"
     const val ABSENCE_MONTHLY_LIMIT_REACHED_BN =
@@ -59,10 +60,6 @@ object BillingCalculator {
     private val MONTH_NAMES_EN = arrayOf(
         "January", "February", "March", "April", "May", "June",
         "July", "August", "September", "October", "November", "December"
-    )
-    private val MONTH_SHORT_NAMES_EN = arrayOf(
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
     )
 
     private fun isLeapYear(year: Int): Boolean =
@@ -379,13 +376,6 @@ object BillingCalculator {
                     val prev = mealsPerDate[d] ?: 0
                     mealsPerDate[d] = maxOf(prev, perDayMeals).coerceAtMost(safeMealsPerDay)
                 }
-            } else if (req.billingMonth == billingMonth && req.daysCount > 0L) {
-                // Fallback for legacy requests with missing/unusual date formats
-                for (i in 1..req.daysCount.toInt().coerceAtMost(31)) {
-                    val synthetic = "$billingMonth-legacy-${req.id}-$i"
-                    uniqueDates.add(synthetic)
-                    mealsPerDate[synthetic] = safeMealsPerDay
-                }
             }
         }
 
@@ -518,16 +508,6 @@ object BillingCalculator {
         }
     }
 
-    fun recentMonths(count: Int = 6): List<String> {
-        val cal = Calendar.getInstance(DHAKA_TZ)
-        val sdf = ISO_MONTH_DHAKA_FORMAT.get()!!
-        return (0 until count).map { offset ->
-            val copy = cal.clone() as Calendar
-            copy.add(Calendar.MONTH, -offset)
-            sdf.format(copy.time)
-        }
-    }
-
     /**
      * Generates chronological calendar months starting at [currentMonth] (Asia/Dhaka) and moving forward.
      * Past months are intentionally excluded so dashboard navigation flows cleanly into upcoming months.
@@ -581,28 +561,6 @@ object BillingCalculator {
             }
         } catch (_: Exception) {
             billingMonth to ""
-        }
-    }
-
-    fun shortMonthAndYear(billingMonth: String, isBangla: Boolean = false): String {
-        if (!isValidBillingMonth(billingMonth)) return billingMonth
-        val year = billingMonth.substring(0, 4)
-        val monthIdx = parseDigitSegment(billingMonth, 5, 7) - 1
-        if (!isBangla && monthIdx in MONTH_SHORT_NAMES_EN.indices) {
-            return "${MONTH_SHORT_NAMES_EN[monthIdx]} $year"
-        }
-        return try {
-            val date = ISO_MONTH_DHAKA_FORMAT.get()!!.parse(billingMonth)
-            if (date != null) {
-                val fmt = SimpleDateFormat("MMM yyyy", if (isBangla) BN_BD_LOCALE else Locale.US).apply {
-                    timeZone = DHAKA_TZ
-                }
-                fmt.format(date)
-            } else {
-                billingMonth
-            }
-        } catch (_: Exception) {
-            billingMonth
         }
     }
 
@@ -813,6 +771,60 @@ object BillingCalculator {
         return result.sortedDescending()
     }
 
+    private fun Timestamp.isBefore(other: Timestamp): Boolean {
+        return seconds < other.seconds || (seconds == other.seconds && nanoseconds < other.nanoseconds)
+    }
+
+    fun isFromCurrentMembership(
+        customer: CustomerProfile,
+        createdAt: Timestamp? = null,
+        recordDateIso: String? = null,
+        recordMonth: String? = null
+    ): Boolean {
+        val startMonth = effectiveStartMonth(customer)
+        if (!recordMonth.isNullOrBlank() && isValidBillingMonth(recordMonth) && recordMonth < startMonth) {
+            return false
+        }
+        val reactTs = customer.reactivatedAt ?: return true
+        if (createdAt != null) {
+            return !createdAt.isBefore(reactTs)
+        }
+        if (!recordDateIso.isNullOrBlank() && isValidIsoDate(recordDateIso) && isValidIsoDate(customer.joiningDate)) {
+            return recordDateIso >= customer.joiningDate
+        }
+        return true
+    }
+
+    fun isPreReactivationBillingCycle(
+        customer: CustomerProfile,
+        cycle: BillingCycle
+    ): Boolean {
+        if (cycle.closureBill && customer.normalizedStatus() != "closed") {
+            return true
+        }
+        val reactTs = customer.reactivatedAt ?: return false
+        val startMonth = effectiveStartMonth(customer)
+        if (isValidBillingMonth(cycle.billingMonth) && cycle.billingMonth < startMonth) {
+            return true
+        }
+        val cycleTs = cycle.updatedAt ?: cycle.createdAt
+        return cycleTs != null && cycleTs.isBefore(reactTs)
+    }
+
+    fun activeBillingCycleForMonth(
+        customer: CustomerProfile,
+        billingCycles: List<BillingCycle>,
+        billingMonth: String
+    ): BillingCycle? {
+        return billingCycles
+            .filter { it.billingMonth == billingMonth && !isPreReactivationBillingCycle(customer, it) }
+            .sortedWith(
+                compareByDescending<BillingCycle> { (it.updatedAt ?: it.createdAt)?.seconds ?: 0L }
+                    .thenByDescending { (it.updatedAt ?: it.createdAt)?.nanoseconds ?: 0 }
+            )
+            .firstOrNull()
+    }
+
     fun customerActiveMonths(
         customer: CustomerProfile,
         extraMonths: Collection<String> = emptyList(),
@@ -838,7 +850,7 @@ object BillingCalculator {
             linkedSetOf()
         }
         val maxExtraMonth = maximumBillingMonth?.takeIf { isValidBillingMonth(it) } ?: endMonth
-        val minExtraMonth = if (maximumBillingMonth != null) minimumBillingMonth else startMonth
+        val minExtraMonth = startMonth
         extraMonths.filter { isValidBillingMonth(it) && it >= minExtraMonth && it <= maxExtraMonth }
             .forEach { base.add(it) }
         return base.sortedDescending()
@@ -964,11 +976,7 @@ object BillingCalculator {
         } else {
             storedBill?.packagePricePoisha ?: customer.packagePricePoisha
         }
-        val effectiveDivisor = if (storedBill != null && (storedBill.locked || storedBill.closureBill) && storedBill.daysInMonth != null) {
-            storedBill.daysInMonth.toInt().coerceIn(28, 31)
-        } else {
-            divisor.coerceIn(28, 31)
-        }
+        val effectiveDivisor = MONTHLY_PACKAGE_DIVISOR
         val mealStart = effectiveStartDate(customer)
         val effectivePkgStart = run {
             var start = mealStart
@@ -1250,7 +1258,21 @@ object BillingCalculator {
         openingFoodBalancePoisha: Long = 0L,
         dailyBills: List<DailyBill> = emptyList()
     ): CustomerMonthSummary {
-        val monthPayments = payments.filter { it.billingMonth == billingMonth && isFoodBillPayment(it) }
+        val effectiveStoredBill = storedBill?.takeUnless { isPreReactivationBillingCycle(customer, it) }
+        val activePayments = payments.filter {
+            isFromCurrentMembership(customer, it.createdAt, it.paymentDate, it.billingMonth)
+        }
+        val activeExtraFood = extraFoodEntries.filter {
+            isFromCurrentMembership(customer, it.createdAt, it.entryDate, it.billingMonth)
+        }
+        val activeAbsences = absenceRequests.filter {
+            isFromCurrentMembership(customer, it.createdAt, it.startDate, it.billingMonth)
+        }
+        val activeDailyBills = dailyBills.filter {
+            isFromCurrentMembership(customer, it.createdAt, it.billDate, it.billingMonth)
+        }
+
+        val monthPayments = activePayments.filter { it.billingMonth == billingMonth && isFoodBillPayment(it) }
         val verifiedAdvance = monthPayments
             .filter { it.status == "verified" && it.paymentType == "advance" }
             .sumOf { it.amountPoisha }
@@ -1264,72 +1286,72 @@ object BillingCalculator {
             .filter { it.status == "verified" }
             .sumOf { it.amountPoisha }
 
-        val validMonthDailyBills = dailyBills.filter {
+        val validMonthDailyBills = activeDailyBills.filter {
             it.status != "deleted" && it.billingMonth == billingMonth
         }
         val monthDailyBillsPoisha = validMonthDailyBills.sumOf { it.effectiveGrandTotalPoisha() }
         val monthDailyBillCount = validMonthDailyBills.size
         val monthDailyBillItemCount = validMonthDailyBills.sumOf { it.effectiveItemCount() }
 
-        val monthBillingType = effectiveBillingTypeForMonth(customer, billingMonth, storedBill)
+        val monthBillingType = effectiveBillingTypeForMonth(customer, billingMonth, effectiveStoredBill)
 
-        if (storedBill != null && storedBill.locked) {
+        if (effectiveStoredBill != null && effectiveStoredBill.locked) {
             val isStoredDaily = monthBillingType == BillingType.DAILY_ITEMIZED
-            val dailyTotal = if (storedBill.dailyBillsTotalPoisha > 0L) storedBill.dailyBillsTotalPoisha else if (isStoredDaily) monthDailyBillsPoisha else 0L
-            val adjustedPkg = if (isStoredDaily && storedBill.packagePricePoisha == 0L) {
+            val dailyTotal = if (effectiveStoredBill.dailyBillsTotalPoisha > 0L) effectiveStoredBill.dailyBillsTotalPoisha else if (isStoredDaily) monthDailyBillsPoisha else 0L
+            val adjustedPkg = if (isStoredDaily && effectiveStoredBill.packagePricePoisha == 0L) {
                 0L
             } else {
-                (storedBill.finalBillPoisha - storedBill.extraFoodTotalPoisha - dailyTotal -
-                    storedBill.otherChargesPoisha + storedBill.creditsAppliedPoisha).coerceAtLeast(0L)
+                (effectiveStoredBill.finalBillPoisha - effectiveStoredBill.extraFoodTotalPoisha - dailyTotal -
+                    effectiveStoredBill.otherChargesPoisha + effectiveStoredBill.creditsAppliedPoisha).coerceAtLeast(0L)
             }
-            val breakdownDays = storedBill.daysInMonth?.toInt() ?: calendarDaysInMonth(billingMonth)
+            val breakdownDays = if (isStoredDaily) calendarDaysInMonth(billingMonth) else MONTHLY_PACKAGE_DIVISOR
             val absenceBreakdown = if (isStoredDaily) null else calculateMonthlyAbsenceBreakdown(
-                absenceRequests = absenceRequests,
+                absenceRequests = activeAbsences,
                 billingMonth = billingMonth,
-                packagePricePoisha = storedBill.packagePricePoisha,
+                packagePricePoisha = effectiveStoredBill.packagePricePoisha,
                 daysInMonthBase = breakdownDays,
                 mealsPerDay = mealsPerDay,
                 absenceMode = absenceMode,
-                fixedAbsenceDeductionPerDayPoisha = storedBill.absenceDeductionPerDayPoisha
+                fixedAbsenceDeductionPerDayPoisha = effectiveStoredBill.absenceDeductionPerDayPoisha
             )
             val dailyBreakdown = if (isStoredDaily) null else calculateDailyBillingBreakdown(
                 customer = customer,
                 billingMonth = billingMonth,
-                absenceRequests = absenceRequests,
-                storedBill = storedBill,
+                absenceRequests = activeAbsences,
+                storedBill = effectiveStoredBill,
                 divisor = breakdownDays,
                 referenceTodayDate = referenceTodayDate,
-                fixedAbsenceDeductionPerDayPoisha = storedBill.absenceDeductionPerDayPoisha
+                fixedAbsenceDeductionPerDayPoisha = effectiveStoredBill.absenceDeductionPerDayPoisha
             )
-            val netPeriod = storedBill.finalBillPoisha - storedBill.totalPaidPoisha
+            val netPeriod = effectiveStoredBill.finalBillPoisha - effectiveStoredBill.totalPaidPoisha
             val closing = openingFoodBalancePoisha + netPeriod
             val remDue = closing.coerceAtLeast(0L)
             val advCredit = (-closing).coerceAtLeast(0L)
             return CustomerMonthSummary(
                 billingMonth = billingMonth,
-                packageId = storedBill.packageId,
-                packageName = storedBill.packageName,
-                packagePricePoisha = storedBill.packagePricePoisha,
-                absenceDeductionPoisha = storedBill.absenceDeductionPoisha,
+                packageId = effectiveStoredBill.packageId,
+                packageName = effectiveStoredBill.packageName,
+                packagePricePoisha = effectiveStoredBill.packagePricePoisha,
+                absenceDeductionPoisha = effectiveStoredBill.absenceDeductionPoisha,
                 adjustedPackageBillPoisha = adjustedPkg,
-                approvedExtraFoodPoisha = storedBill.extraFoodTotalPoisha,
-                otherChargesPoisha = storedBill.otherChargesPoisha,
-                creditsAppliedPoisha = storedBill.creditsAppliedPoisha,
-                totalBillPoisha = storedBill.finalBillPoisha,
+                approvedExtraFoodPoisha = effectiveStoredBill.extraFoodTotalPoisha,
+                otherChargesPoisha = effectiveStoredBill.otherChargesPoisha,
+                creditsAppliedPoisha = effectiveStoredBill.creditsAppliedPoisha,
+                totalBillPoisha = effectiveStoredBill.finalBillPoisha,
                 advancePaymentsPoisha = verifiedAdvance,
                 pendingAdvancePaymentsPoisha = pendingAdvance,
-                totalPaymentsReceivedPoisha = storedBill.totalPaidPoisha,
+                totalPaymentsReceivedPoisha = effectiveStoredBill.totalPaidPoisha,
                 pendingPaymentsPoisha = pendingTotal,
                 remainingDuePoisha = remDue,
                 advanceCreditPoisha = advCredit,
-                status = storedBill.status,
+                status = effectiveStoredBill.status,
                 locked = true,
-                totalApprovedAbsenceDays = storedBill.totalApprovedAbsenceDays?.toInt() ?: (absenceBreakdown?.totalApprovedAbsenceDays ?: 0),
-                eligibleAbsenceDays = storedBill.eligibleAbsenceDays?.toInt() ?: (absenceBreakdown?.eligibleAbsenceDays ?: 0),
-                nonDeductibleAbsenceDays = storedBill.nonDeductibleAbsenceDays?.toInt() ?: (absenceBreakdown?.nonDeductibleAbsenceDays ?: 0),
-                serviceDays = storedBill.serviceDays?.toInt(),
-                daysInMonth = storedBill.daysInMonth?.toInt(),
-                closureBill = storedBill.closureBill,
+                totalApprovedAbsenceDays = effectiveStoredBill.totalApprovedAbsenceDays?.toInt() ?: (absenceBreakdown?.totalApprovedAbsenceDays ?: 0),
+                eligibleAbsenceDays = effectiveStoredBill.eligibleAbsenceDays?.toInt() ?: (absenceBreakdown?.eligibleAbsenceDays ?: 0),
+                nonDeductibleAbsenceDays = effectiveStoredBill.nonDeductibleAbsenceDays?.toInt() ?: (absenceBreakdown?.nonDeductibleAbsenceDays ?: 0),
+                serviceDays = effectiveStoredBill.serviceDays?.toInt(),
+                daysInMonth = effectiveStoredBill.daysInMonth?.toInt(),
+                closureBill = effectiveStoredBill.closureBill,
                 dailyBreakdown = dailyBreakdown,
                 dailyRatePoisha = dailyBreakdown?.currentDailyRatePoisha ?: 0L,
                 eligibleBillingDays = dailyBreakdown?.eligibleDaysCount ?: 0,
@@ -1340,23 +1362,23 @@ object BillingCalculator {
                 dailyBillsPoisha = dailyTotal,
                 dailyBillCount = monthDailyBillCount,
                 dailyBillItemCount = monthDailyBillItemCount,
-                fixedAbsenceDeductionPerDayPoisha = storedBill.absenceDeductionPerDayPoisha
+                fixedAbsenceDeductionPerDayPoisha = effectiveStoredBill.absenceDeductionPerDayPoisha
             )
         }
 
         if (monthBillingType == BillingType.DAILY_ITEMIZED) {
-            val otherCharges = storedBill?.otherChargesPoisha ?: 0L
-            val creditsApplied = storedBill?.creditsAppliedPoisha ?: 0L
-            val extraTotal = extraFoodEntries
+            val otherCharges = effectiveStoredBill?.otherChargesPoisha ?: 0L
+            val creditsApplied = effectiveStoredBill?.creditsAppliedPoisha ?: 0L
+            val extraTotal = activeExtraFood
                 .filter { it.billingMonth == billingMonth && it.status in BILLED_EXTRA_FOOD_STATUSES }
                 .sumOf { it.totalPricePoisha }
             // Preserve pre-switch prorated package charge if Admin switched Monthly -> Daily mid-month
             val preSwitchPackagePoisha = if (
-                storedBill != null &&
-                storedBill.packagePricePoisha > 0L &&
+                effectiveStoredBill != null &&
+                effectiveStoredBill.packagePricePoisha > 0L &&
                 customer.billingTypeEffectiveDate?.take(7) == billingMonth
             ) {
-                storedBill.packagePricePoisha
+                effectiveStoredBill.packagePricePoisha
             } else {
                 0L
             }
@@ -1372,8 +1394,8 @@ object BillingCalculator {
             }
             return CustomerMonthSummary(
                 billingMonth = billingMonth,
-                packageId = if (preSwitchPackagePoisha > 0L) storedBill?.packageId.orEmpty() else "",
-                packageName = if (preSwitchPackagePoisha > 0L) storedBill?.packageName.orEmpty() else "",
+                packageId = if (preSwitchPackagePoisha > 0L) effectiveStoredBill?.packageId.orEmpty() else "",
+                packageName = if (preSwitchPackagePoisha > 0L) effectiveStoredBill?.packageName.orEmpty() else "",
                 packagePricePoisha = preSwitchPackagePoisha,
                 absenceDeductionPoisha = 0L,
                 adjustedPackageBillPoisha = preSwitchPackagePoisha,
@@ -1394,7 +1416,7 @@ object BillingCalculator {
                 nonDeductibleAbsenceDays = 0,
                 serviceDays = null,
                 daysInMonth = null,
-                closureBill = storedBill?.closureBill == true,
+                closureBill = effectiveStoredBill?.closureBill == true,
                 dailyBreakdown = null,
                 dailyRatePoisha = 0L,
                 eligibleBillingDays = 0,
@@ -1408,8 +1430,8 @@ object BillingCalculator {
             )
         }
 
-        val effectivePkgPrice = storedBill?.packagePricePoisha ?: customer.packagePricePoisha
-        val isClosure = storedBill?.closureBill == true ||
+        val effectivePkgPrice = effectiveStoredBill?.packagePricePoisha ?: customer.packagePricePoisha
+        val isClosure = effectiveStoredBill?.closureBill == true ||
             (customer.status == "closed" && isValidIsoDate(customer.leavingDate) && customer.leavingDate.take(7) == billingMonth)
         val rawWindowStart = if (isClosure) {
             maxOf(monthStartIso(billingMonth), effectiveStartDate(customer))
@@ -1428,14 +1450,13 @@ object BillingCalculator {
             customer.leavingDate
         } else null
         val breakdownBasePrice = if (isClosure) customer.packagePricePoisha else effectivePkgPrice
-        val breakdownDays = storedBill?.daysInMonth?.toInt()
-            ?: if (isClosure) calendarDaysInMonth(billingMonth) else daysInMonthBase
+        val breakdownDays = MONTHLY_PACKAGE_DIVISOR
 
-        val effectiveFixedAbsenceDeduction = storedBill?.absenceDeductionPerDayPoisha
+        val effectiveFixedAbsenceDeduction = effectiveStoredBill?.absenceDeductionPerDayPoisha
             ?: customer.absenceDeductionPerDayPoisha
 
         val absenceBreakdown = calculateMonthlyAbsenceBreakdown(
-            absenceRequests = absenceRequests,
+            absenceRequests = activeAbsences,
             billingMonth = billingMonth,
             packagePricePoisha = breakdownBasePrice,
             daysInMonthBase = breakdownDays,
@@ -1449,19 +1470,19 @@ object BillingCalculator {
         val dailyBreakdown = calculateDailyBillingBreakdown(
             customer = customer,
             billingMonth = billingMonth,
-            absenceRequests = absenceRequests,
-            storedBill = storedBill,
-            divisor = if (isClosure) breakdownDays else daysInMonthBase,
+            absenceRequests = activeAbsences,
+            storedBill = effectiveStoredBill,
+            divisor = MONTHLY_PACKAGE_DIVISOR,
             referenceTodayDate = referenceTodayDate,
             fixedAbsenceDeductionPerDayPoisha = effectiveFixedAbsenceDeduction
         )
 
         val packagePrice = effectivePkgPrice
-        val extraTotal = extraFoodEntries
+        val extraTotal = activeExtraFood
             .filter { it.billingMonth == billingMonth && it.status in BILLED_EXTRA_FOOD_STATUSES }
             .sumOf { it.totalPricePoisha }
-        val otherCharges = storedBill?.otherChargesPoisha ?: 0L
-        val creditsApplied = storedBill?.creditsAppliedPoisha ?: 0L
+        val otherCharges = effectiveStoredBill?.otherChargesPoisha ?: 0L
+        val creditsApplied = effectiveStoredBill?.creditsAppliedPoisha ?: 0L
 
         // Daily accumulated package charge applies from mealStartingDate up to today (or month end for past months)
         val adjustedPackageBill = dailyBreakdown.accumulatedPackageBillPoisha
@@ -1515,8 +1536,8 @@ object BillingCalculator {
 
         return CustomerMonthSummary(
             billingMonth = billingMonth,
-            packageId = storedBill?.packageId ?: customer.packageId,
-            packageName = storedBill?.packageName ?: customer.packageName,
+            packageId = effectiveStoredBill?.packageId ?: customer.packageId,
+            packageName = effectiveStoredBill?.packageName ?: customer.packageName,
             packagePricePoisha = packagePrice,
             absenceDeductionPoisha = absenceDeduction,
             adjustedPackageBillPoisha = adjustedPackageBill,
@@ -1537,7 +1558,7 @@ object BillingCalculator {
             nonDeductibleAbsenceDays = nonDeductibleAbs,
             serviceDays = dailyBreakdown.eligibleDaysCount,
             daysInMonth = dailyBreakdown.divisor,
-            closureBill = storedBill?.closureBill == true,
+            closureBill = effectiveStoredBill?.closureBill == true,
             dailyBreakdown = dailyBreakdown,
             dailyRatePoisha = dailyBreakdown.currentDailyRatePoisha,
             eligibleBillingDays = dailyBreakdown.eligibleDaysCount,
@@ -1567,11 +1588,23 @@ object BillingCalculator {
         maximumBillingMonth: String? = null,
         dailyBills: List<DailyBill> = emptyList()
     ): Map<String, CustomerMonthSummary> {
-        val validDailyBills = dailyBills.filter { it.status != "deleted" }
-        val extraMonths = (payments.map { it.billingMonth } +
-            extraFoodEntries.map { it.billingMonth } +
+        val activeCycles = billingCycles.filter { !isPreReactivationBillingCycle(customer, it) }
+        val activePayments = payments.filter {
+            isFromCurrentMembership(customer, it.createdAt, it.paymentDate, it.billingMonth)
+        }
+        val activeExtraFood = extraFoodEntries.filter {
+            isFromCurrentMembership(customer, it.createdAt, it.entryDate, it.billingMonth)
+        }
+        val activeAbsences = absenceRequests.filter {
+            isFromCurrentMembership(customer, it.createdAt, it.startDate, it.billingMonth)
+        }
+        val validDailyBills = dailyBills.filter {
+            it.status != "deleted" && isFromCurrentMembership(customer, it.createdAt, it.billDate, it.billingMonth)
+        }
+        val extraMonths = (activePayments.map { it.billingMonth } +
+            activeExtraFood.map { it.billingMonth } +
             validDailyBills.map { it.billingMonth } +
-            billingCycles.map { it.billingMonth }).filter { isValidBillingMonth(it) }
+            activeCycles.map { it.billingMonth }).filter { isValidBillingMonth(it) }
         val activeMonths = customerActiveMonths(
             customer = customer,
             extraMonths = extraMonths,
@@ -1584,13 +1617,13 @@ object BillingCalculator {
         var carriedForwardBalance = 0L
 
         for (m in activeMonths) {
-            val stored = billingCycles.firstOrNull { it.billingMonth == m }
+            val stored = activeBillingCycleForMonth(customer, activeCycles, m)
             val summary = computeCustomerMonthSummary(
                 customer = customer,
                 billingMonth = m,
-                extraFoodEntries = extraFoodEntries,
-                absenceRequests = absenceRequests,
-                payments = payments,
+                extraFoodEntries = activeExtraFood,
+                absenceRequests = activeAbsences,
+                payments = activePayments,
                 storedBill = stored,
                 daysInMonthBase = daysInMonthBase,
                 mealsPerDay = mealsPerDay,
@@ -1663,12 +1696,14 @@ object BillingCalculator {
             else -> "unpaid"
         }
         val billedExtraCount = extraFoodEntries.count { e ->
-            e.status in BILLED_EXTRA_FOOD_STATUSES &&
+            isFromCurrentMembership(customer, e.createdAt, e.entryDate, e.billingMonth) &&
+                e.status in BILLED_EXTRA_FOOD_STATUSES &&
                 e.billingMonth in startMonth..endMonth &&
                 (!isValidIsoDate(e.entryDate) || e.entryDate <= safeToday)
         }
         val validDailyBills = dailyBills.filter { b ->
             b.status != "deleted" &&
+                isFromCurrentMembership(customer, b.createdAt, b.billDate, b.billingMonth) &&
                 b.billingMonth in startMonth..endMonth &&
                 (!isValidIsoDate(b.billDate) || b.billDate <= safeToday)
         }
@@ -1934,12 +1969,18 @@ object BillingCalculator {
         }
         if (billingMonth < safeStartMonth || billingMonth > safeRefMonth) return false
 
-        if (billingCycles.any { it.billingMonth == billingMonth && isMeaningfulBillingCycle(it) }) {
+        if (billingCycles.any {
+                it.billingMonth == billingMonth &&
+                    !isPreReactivationBillingCycle(customer, it) &&
+                    isMeaningfulBillingCycle(it)
+            }
+        ) {
             return true
         }
         if (dailyBills.any { b ->
                 b.status != "deleted" &&
                     b.billingMonth == billingMonth &&
+                    isFromCurrentMembership(customer, b.createdAt, b.billDate, b.billingMonth) &&
                     (!isValidIsoDate(b.billDate) || b.billDate <= safeToday)
             }
         ) {
@@ -1948,6 +1989,7 @@ object BillingCalculator {
         if (extraFoodEntries.any { e ->
                 e.status in BILLED_EXTRA_FOOD_STATUSES &&
                     e.billingMonth == billingMonth &&
+                    isFromCurrentMembership(customer, e.createdAt, e.entryDate, e.billingMonth) &&
                     (!isValidIsoDate(e.entryDate) || e.entryDate <= safeToday)
             }
         ) {
@@ -1957,6 +1999,7 @@ object BillingCalculator {
                 isFoodBillPayment(p) &&
                     p.status in setOf("verified", "pending") &&
                     p.billingMonth == billingMonth &&
+                    isFromCurrentMembership(customer, p.createdAt, p.paymentDate, p.billingMonth) &&
                     (!isValidIsoDate(p.paymentDate) || p.paymentDate <= safeToday)
             }
         ) {
@@ -1964,22 +2007,25 @@ object BillingCalculator {
         }
         val maxAllowedDate = minOf(monthEndIso(billingMonth), safeToday)
         if (absenceRequests.any { req ->
-                req.status == "approved" && (
-                    (isValidIsoDate(req.startDate) && isValidIsoDate(req.endDate) &&
-                        enumerateDatesInMonth(
-                            startDate = req.startDate,
-                            endDate = req.endDate,
-                            billingMonth = billingMonth,
-                            maxDate = maxAllowedDate
-                        ).isNotEmpty()) ||
-                        (req.billingMonth == billingMonth && req.daysCount > 0L && (!isValidIsoDate(req.startDate) || req.startDate <= safeToday))
-                    )
+                req.status == "approved" &&
+                    isFromCurrentMembership(customer, req.createdAt, req.startDate, req.billingMonth) &&
+                    (
+                        (isValidIsoDate(req.startDate) && isValidIsoDate(req.endDate) &&
+                            enumerateDatesInMonth(
+                                startDate = req.startDate,
+                                endDate = req.endDate,
+                                billingMonth = billingMonth,
+                                maxDate = maxAllowedDate
+                            ).isNotEmpty()) ||
+                            (req.billingMonth == billingMonth && req.daysCount > 0L && (!isValidIsoDate(req.startDate) || req.startDate <= safeToday))
+                        )
             }
         ) {
             return true
         }
         if (refunds.any { r ->
                 r.refundType != "security_deposit" &&
+                    isFromCurrentMembership(customer, r.createdAt, r.refundDate, r.billingMonth) &&
                     (!isValidIsoDate(r.refundDate) || r.refundDate <= safeToday) &&
                     (r.billingMonth == billingMonth ||
                         (r.billingMonth.isNullOrBlank() && isValidIsoDate(r.refundDate) && r.refundDate.take(7) == billingMonth))
@@ -2030,11 +2076,17 @@ object BillingCalculator {
         }
         val startIso = monthStartIso(safeStartMonth)
 
-        if (billingCycles.any { it.billingMonth in safeStartMonth..safeRefMonth && isMeaningfulBillingCycle(it) }) {
+        if (billingCycles.any {
+                it.billingMonth in safeStartMonth..safeRefMonth &&
+                    !isPreReactivationBillingCycle(customer, it) &&
+                    isMeaningfulBillingCycle(it)
+            }
+        ) {
             return true
         }
         if (dailyBills.any { b ->
                 b.status != "deleted" &&
+                    isFromCurrentMembership(customer, b.createdAt, b.billDate, b.billingMonth) &&
                     (!isValidIsoDate(b.billDate) || b.billDate <= safeToday) &&
                     (if (isValidBillingMonth(b.billingMonth)) {
                         b.billingMonth in safeStartMonth..safeRefMonth
@@ -2047,6 +2099,7 @@ object BillingCalculator {
         }
         if (extraFoodEntries.any { e ->
                 e.status in BILLED_EXTRA_FOOD_STATUSES &&
+                    isFromCurrentMembership(customer, e.createdAt, e.entryDate, e.billingMonth) &&
                     (!isValidIsoDate(e.entryDate) || e.entryDate <= safeToday) &&
                     (if (isValidBillingMonth(e.billingMonth)) {
                         e.billingMonth in safeStartMonth..safeRefMonth
@@ -2060,6 +2113,7 @@ object BillingCalculator {
         if (payments.any { p ->
                 isFoodBillPayment(p) &&
                     p.status in setOf("verified", "pending") &&
+                    isFromCurrentMembership(customer, p.createdAt, p.paymentDate, p.billingMonth) &&
                     (!isValidIsoDate(p.paymentDate) || p.paymentDate <= safeToday) &&
                     (if (isValidBillingMonth(p.billingMonth)) {
                         p.billingMonth in safeStartMonth..safeRefMonth
@@ -2071,18 +2125,21 @@ object BillingCalculator {
             return true
         }
         if (absenceRequests.any { req ->
-                req.status == "approved" && (
-                    (isValidIsoDate(req.startDate) && isValidIsoDate(req.endDate) &&
-                        req.endDate >= startIso && req.startDate <= safeToday && req.endDate >= req.startDate) ||
-                        (isValidBillingMonth(req.billingMonth) && req.billingMonth in safeStartMonth..safeRefMonth &&
-                            req.daysCount > 0L && (!isValidIsoDate(req.startDate) || req.startDate <= safeToday))
-                    )
+                req.status == "approved" &&
+                    isFromCurrentMembership(customer, req.createdAt, req.startDate, req.billingMonth) &&
+                    (
+                        (isValidIsoDate(req.startDate) && isValidIsoDate(req.endDate) &&
+                            req.endDate >= startIso && req.startDate <= safeToday && req.endDate >= req.startDate) ||
+                            (isValidBillingMonth(req.billingMonth) && req.billingMonth in safeStartMonth..safeRefMonth &&
+                                req.daysCount > 0L && (!isValidIsoDate(req.startDate) || req.startDate <= safeToday))
+                        )
             }
         ) {
             return true
         }
         if (refunds.any { r ->
                 r.refundType != "security_deposit" &&
+                    isFromCurrentMembership(customer, r.createdAt, r.refundDate, r.billingMonth) &&
                     (!isValidIsoDate(r.refundDate) || r.refundDate <= safeToday) &&
                     (if (!r.billingMonth.isNullOrBlank() && isValidBillingMonth(r.billingMonth)) {
                         r.billingMonth in safeStartMonth..safeRefMonth
@@ -2149,16 +2206,30 @@ object BillingCalculator {
     ): ClosureBillingPreview {
         val safeLeaving = if (isValidIsoDate(leavingDate)) leavingDate else todayDate()
         val billingMonth = safeLeaving.take(7)
-        val daysInMonth = calendarDaysInMonth(billingMonth)
+        val isDailyMode = customer.isDailyItemized()
+        val calendarDays = calendarDaysInMonth(billingMonth)
+        val daysInMonth = if (isDailyMode) calendarDays else MONTHLY_PACKAGE_DIVISOR
         val startDate = effectiveStartDate(customer)
         val serviceStart = maxOf(monthStartIso(billingMonth), startDate)
         val serviceDays = if (safeLeaving < serviceStart) {
             0
         } else {
-            calculateInclusiveDaysBetween(serviceStart, safeLeaving).coerceIn(0, daysInMonth)
+            calculateInclusiveDaysBetween(serviceStart, safeLeaving).coerceIn(0, calendarDays)
         }
-        val isDailyMode = customer.isDailyItemized()
-        val monthDailyBillsPoisha = dailyBills
+        val activeExtraEntries = extraFoodEntries.filter {
+            isFromCurrentMembership(customer, it.createdAt, it.entryDate, it.billingMonth)
+        }
+        val activeAbsences = absenceRequests.filter {
+            isFromCurrentMembership(customer, it.createdAt, it.startDate, it.billingMonth)
+        }
+        val activePayments = payments.filter {
+            isFromCurrentMembership(customer, it.createdAt, it.paymentDate, it.billingMonth)
+        }
+        val activeDailyBills = dailyBills.filter {
+            isFromCurrentMembership(customer, it.createdAt, it.billDate, it.billingMonth)
+        }
+
+        val monthDailyBillsPoisha = activeDailyBills
             .filter {
                 it.status != "deleted" &&
                     it.billingMonth == billingMonth &&
@@ -2172,17 +2243,17 @@ object BillingCalculator {
             calculateProratedPackagePoisha(
                 packagePricePoisha = customer.packagePricePoisha,
                 serviceDays = serviceDays,
-                daysInMonth = daysInMonth
-            )
+                daysInMonth = MONTHLY_PACKAGE_DIVISOR
+            ).coerceAtMost(customer.packagePricePoisha)
         }
         val absenceBreakdown = if (isDailyMode) {
             null
         } else {
             calculateMonthlyAbsenceBreakdown(
-                absenceRequests = absenceRequests,
+                absenceRequests = activeAbsences,
                 billingMonth = billingMonth,
                 packagePricePoisha = customer.packagePricePoisha,
-                daysInMonthBase = daysInMonth,
+                daysInMonthBase = MONTHLY_PACKAGE_DIVISOR,
                 mealsPerDay = mealsPerDay,
                 absenceMode = absenceMode,
                 windowStartDate = serviceStart,
@@ -2191,7 +2262,7 @@ object BillingCalculator {
             )
         }
         val cappedDeduction = (absenceBreakdown?.deductionPoisha ?: 0L).coerceAtMost(proratedPackage)
-        val approvedExtra = extraFoodEntries
+        val approvedExtra = activeExtraEntries
             .filter {
                 it.billingMonth == billingMonth &&
                     it.status in BILLED_EXTRA_FOOD_STATUSES &&
@@ -2200,7 +2271,7 @@ object BillingCalculator {
             .sumOf { it.totalPricePoisha }
         val otherCharges = storedBill?.otherChargesPoisha ?: 0L
         val creditsApplied = storedBill?.creditsAppliedPoisha ?: 0L
-        val verifiedPaid = payments
+        val verifiedPaid = activePayments
             .filter { it.billingMonth == billingMonth && it.status == "verified" && isFoodBillPayment(it) }
             .sumOf { it.amountPoisha }
 
@@ -2296,8 +2367,18 @@ object BillingCalculator {
             referenceTodayDate
         }
 
+        val activeAbsences = absenceRequests.filter {
+            isFromCurrentMembership(customer, it.createdAt, it.startDate, it.billingMonth)
+        }
+        val activeExtras = extraFoodEntries.filter {
+            isFromCurrentMembership(customer, it.createdAt, it.entryDate, it.billingMonth)
+        }
+        val activePayments = payments.filter {
+            isFromCurrentMembership(customer, it.createdAt, it.paymentDate, it.billingMonth)
+        }
+
         val approvedDates = linkedMapOf<String, String>()
-        absenceRequests
+        activeAbsences
             .filter { it.status == "approved" && isValidIsoDate(it.startDate) && isValidIsoDate(it.endDate) }
             .forEach { req ->
                 val rangeStart = maxOf(req.startDate, windowStart)
@@ -2352,7 +2433,7 @@ object BillingCalculator {
         }
 
         val accruedPackage = calculateCumulativePackagePoisha(pkgPrice, eligibleCount, safeDivisor)
-        val extraFoodTotal = extraFoodEntries
+        val extraFoodTotal = activeExtras
             .filter {
                 it.status in BILLED_EXTRA_FOOD_STATUSES &&
                     isValidIsoDate(it.entryDate) &&
@@ -2361,7 +2442,7 @@ object BillingCalculator {
             }
             .sumOf { it.totalPricePoisha }
 
-        val foodPayments = payments.filter {
+        val foodPayments = activePayments.filter {
             isFoodBillPayment(it) &&
                 (!isValidIsoDate(it.paymentDate) || it.paymentDate >= effectiveRolloutDate)
         }

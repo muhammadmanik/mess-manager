@@ -1,6 +1,5 @@
 package com.example.ui.admin
 
-import android.util.Log
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -46,21 +44,17 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -71,19 +65,25 @@ import com.example.data.model.BillingType
 import com.example.data.model.CustomerProfile
 import com.example.data.model.CustomerStatus
 import com.example.data.model.DailyMenuItem
-import com.example.data.model.ExtraFoodEntry
-import com.example.data.model.ExtraFoodItem
 import com.example.data.model.MealPackage
 import com.example.ui.components.CustomerAvatar
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.MessCard
 import com.example.ui.components.StatusBadge
+import com.example.ui.components.messDangerButtonColors
+import com.example.ui.components.messDangerOutlinedBorder
+import com.example.ui.components.messDangerOutlinedButtonColors
+import com.example.ui.components.messFilterChipBorder
+import com.example.ui.components.messFilterChipColors
+import com.example.ui.components.messSwitchColors
 import com.example.ui.theme.InfoLight
 import com.example.ui.theme.SemanticDanger
+import com.example.ui.theme.SurfaceElevated
+import com.example.ui.theme.TextDisabled
+import com.example.ui.theme.WarningLight
 import com.example.ui.theme.SemanticInfo
 import com.example.ui.theme.SemanticSuccess
 import com.example.ui.theme.SemanticWarning
-import com.example.ui.theme.WarningLight
 import com.example.ui.viewmodel.AdminDashboardData
 import com.example.ui.viewmodel.AdminViewModel
 import com.example.util.BillingCalculator
@@ -337,10 +337,13 @@ fun AdminCustomersScreen(
                         key to "$title ($count)"
                     }
                     items(chips) { (key, label) ->
+                        val isChipSelected = statusFilter == key
                         FilterChip(
-                            selected = statusFilter == key,
+                            selected = isChipSelected,
                             onClick = { statusFilter = key },
                             label = { Text(label) },
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = true, selected = isChipSelected),
                             modifier = Modifier.testTag("customer_filter_$key")
                         )
                     }
@@ -370,10 +373,13 @@ fun AdminCustomersScreen(
                         key to "$title ($count)"
                     }
                     items(typeChips) { (key, label) ->
+                        val isChipSelected = billingTypeFilter == key
                         FilterChip(
-                            selected = billingTypeFilter == key,
+                            selected = isChipSelected,
                             onClick = { billingTypeFilter = key },
                             label = { Text(label) },
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = true, selected = isChipSelected),
                             modifier = Modifier.testTag("customer_billing_filter_$key")
                         )
                     }
@@ -395,10 +401,13 @@ fun AdminCustomersScreen(
                         CustomerSortMode.THIS_MONTH_ADDED to tr("Added This Month", "এই মাসে যোগকৃত", isBangla)
                     )
                     items(sortOptions, key = { it.first.key }) { (mode, label) ->
+                        val isChipSelected = sortMode == mode
                         FilterChip(
-                            selected = sortMode == mode,
+                            selected = isChipSelected,
                             onClick = { sortModeKey = mode.key },
                             label = { Text(label) },
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = true, selected = isChipSelected),
                             modifier = Modifier.testTag("customer_sort_${mode.key}")
                         )
                     }
@@ -489,31 +498,6 @@ fun AdminCustomersScreen(
                     val pendingDepositDate = if (hasPendingDeposit) {
                         data.pendingDepositDate(cust)
                     } else ""
-                    LaunchedEffect(
-                        cust.id,
-                        cust.status,
-                        cust.depositRequestStatus,
-                        cust.initialAdvanceCompleted,
-                        cust.securityDepositPoisha,
-                        securityDeposit?.approvalStatus,
-                        securityDeposit?.originalAmountPoisha,
-                        pendingDepositPay?.status,
-                        pendingDepositPay?.amountPoisha,
-                        hasPendingDeposit
-                    ) {
-                        if (cust.normalizedStatus() == CustomerStatus.PENDING.key || hasPendingDeposit) {
-                            Log.d(
-                                "PendingDepositDebug",
-                                "cust=${cust.id} uid=${cust.userId} status=${cust.status} " +
-                                    "reqStatus=${cust.depositRequestStatus} initDone=${cust.initialAdvanceCompleted} " +
-                                    "custDep=${cust.effectiveSecurityDepositPoisha()} " +
-                                    "depFound=${securityDeposit != null} depApproval=${securityDeposit?.approvalStatus} " +
-                                    "depAmt=${securityDeposit?.originalAmountPoisha} " +
-                                    "payPending=${pendingDepositPay != null} payAmt=${pendingDepositPay?.amountPoisha} " +
-                                    "=> showButtons=$hasPendingDeposit"
-                            )
-                        }
-                    }
                     val isCardProcessing = processingCustomerId == cust.id && isBusy
                     val cardProcessingAction = if (isCardProcessing) processingAction else null
                     val canTriggerDepositActions = !isBusy && viewModel != null
@@ -758,7 +742,7 @@ fun AdminCustomerListCard(
                         color = when {
                             hasPackage -> MaterialTheme.colorScheme.primaryContainer
                             isDailyItemized -> InfoLight
-                            else -> WarningLight.copy(alpha = 0.25f)
+                            else -> WarningLight
                         },
                         border = BorderStroke(
                             1.dp,
@@ -892,8 +876,9 @@ fun AdminCustomerListCard(
             Spacer(modifier = Modifier.height(10.dp))
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = WarningLight.copy(alpha = 0.22f),
-                border = BorderStroke(1.dp, SemanticWarning.copy(alpha = 0.45f)),
+                color = WarningLight,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                border = BorderStroke(1.dp, SemanticWarning.copy(alpha = 0.65f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("customer_pending_deposit_banner_${customer.id}")
@@ -945,11 +930,8 @@ fun AdminCustomerListCard(
                         OutlinedButton(
                             onClick = onRejectDeposit,
                             enabled = buttonsEnabled,
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
-                            border = BorderStroke(
-                                1.dp,
-                                if (buttonsEnabled) SemanticDanger.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outlineVariant
-                            ),
+                            colors = messDangerOutlinedButtonColors(),
+                            border = messDangerOutlinedBorder(buttonsEnabled),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
@@ -985,7 +967,9 @@ fun AdminCustomerListCard(
                             enabled = buttonsEnabled,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                disabledContainerColor = SurfaceElevated,
+                                disabledContentColor = TextDisabled
                             ),
                             modifier = Modifier
                                 .weight(1f)
@@ -1143,6 +1127,7 @@ fun AdminPackagesScreen(
                                     Switch(
                                         checked = pkg.active,
                                         enabled = !isBusy,
+                                        colors = messSwitchColors(),
                                         onCheckedChange = { nextActive ->
                                             viewModel.savePackage(
                                                 existingId = pkg.id,
@@ -1229,7 +1214,7 @@ fun AdminPackagesScreen(
                         }
                     },
                     enabled = !isBusy,
-                    colors = ButtonDefaults.buttonColors(containerColor = SemanticDanger),
+                    colors = messDangerButtonColors(),
                     modifier = Modifier.testTag("package_delete_confirm_button")
                 ) {
                     Text(tr("Delete", "মুছে ফেলুন", isBangla))
@@ -1364,12 +1349,15 @@ fun AdminPackagesScreen(
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(listOf("breakfast", "lunch", "dinner")) { m ->
+                            val selectedMeal = meals.contains(m)
                             FilterChip(
-                                selected = meals.contains(m),
+                                selected = selectedMeal,
                                 onClick = {
-                                    meals = if (meals.contains(m) && meals.size > 1) meals - m else if (!meals.contains(m)) meals + m else meals
+                                    meals = if (selectedMeal && meals.size > 1) meals - m else if (!selectedMeal) meals + m else meals
                                 },
-                                label = { Text(MessLabels.mealType(m, isBangla)) }
+                                label = { Text(MessLabels.mealType(m, isBangla)) },
+                                colors = messFilterChipColors(),
+                                border = messFilterChipBorder(enabled = true, selected = selectedMeal)
                             )
                         }
                     }
@@ -1385,7 +1373,11 @@ fun AdminPackagesScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(tr("Active (Visible to Customers)", "সক্রিয় (সদস্যদের জন্য দৃশ্যমান)", isBangla))
-                        Switch(checked = active, onCheckedChange = { active = it })
+                        Switch(
+                            checked = active,
+                            onCheckedChange = { active = it },
+                            colors = messSwitchColors()
+                        )
                     }
                     if (formError != null) {
                         Text(
@@ -1534,7 +1526,13 @@ fun AdminMenuScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(listOf("breakfast", "lunch", "dinner")) { mt ->
-                            FilterChip(selected = mealType == mt, onClick = { mealType = mt }, label = { Text(MessLabels.mealType(mt, isBangla)) })
+                            FilterChip(
+                                selected = mealType == mt,
+                                onClick = { mealType = mt },
+                                label = { Text(MessLabels.mealType(mt, isBangla)) },
+                                colors = messFilterChipColors(),
+                                border = messFilterChipBorder(enabled = true, selected = mealType == mt)
+                            )
                         }
                     }
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Item Name (EN)") }, singleLine = true, modifier = Modifier.fillMaxWidth())

@@ -1,9 +1,13 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.AbsenceRequest
 import com.example.data.model.AdminRecord
+import com.example.data.model.AdminRegistrationPinConfig
+import com.example.data.model.AdminRegistrationRequest
 import com.example.data.model.AppNotification
 import com.example.data.model.AuditLog
 import com.example.data.model.BillingCycle
@@ -31,6 +35,7 @@ import com.example.data.model.mergeRecentCustomItems
 import com.example.data.repository.AdminOperationsRepository
 import com.example.data.repository.MessRepository
 import com.example.util.BillingCalculator
+import com.example.util.ProfileImageHelper
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +66,8 @@ data class AdminDashboardData(
     val customers: List<CustomerProfile> = emptyList(),
     val users: List<UserAccount> = emptyList(),
     val authorizedAdmins: List<AdminRecord> = emptyList(),
+    val adminRegistrationPinConfig: AdminRegistrationPinConfig = AdminRegistrationPinConfig(),
+    val adminRequests: List<AdminRegistrationRequest> = emptyList(),
     val isRootOwner: Boolean = false,
     val packages: List<MealPackage> = emptyList(),
     val menus: List<DailyMenuItem> = emptyList(),
@@ -82,6 +89,15 @@ data class AdminDashboardData(
     val referenceTodayDate: String = BillingCalculator.todayDate(),
     val currentAdminId: String = ""
 ) {
+    val pendingAdminRequests: List<AdminRegistrationRequest>
+        get() = adminRequests.filter { it.isPending() }
+
+    val pendingAdminRequestsCount: Int
+        get() = pendingAdminRequests.size
+
+    val currentAdminPhotoUrl: String?
+        get() = userAccount?.profileImageUrl?.takeIf { it.isNotBlank() }
+
     fun nameChangeRequestsForCustomer(customer: CustomerProfile): List<NameChangeRequest> {
         val keys = setOf(customer.id, customer.userId).filter { it.isNotBlank() }.toSet()
         return nameChangeRequests.filter { it.customerId in keys || it.userId in keys }
@@ -314,10 +330,6 @@ data class AdminDashboardData(
         )
     }
 
-    fun todayDailyBillTotalFor(customerId: String): Long =
-        dailyBillsForCustomer(customerId)
-            .filter { it.status != "deleted" && it.billDate == currentReferenceToday }
-            .sumOf { it.effectiveGrandTotalPoisha() }
     private val customersByKey: Map<String, CustomerProfile> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         buildMap(customers.size * 2) {
             for (c in customers) {
@@ -524,7 +536,7 @@ data class AdminDashboardData(
         val daysInBase = settings.defaultDaysInMonth.toInt()
         customers.associate { cust ->
             val custBills = billsByCustomer[cust.id].orEmpty()
-            val stored = custBills.firstOrNull { it.billingMonth == targetMonth }
+            val stored = BillingCalculator.activeBillingCycleForMonth(cust, custBills, targetMonth)
             val mealsPerDay = cust.effectiveMealsPerDay(packages)
             cust.id to BillingCalculator.computeCustomerMonthSummary(
                 customer = cust,
@@ -550,7 +562,11 @@ data class AdminDashboardData(
         if (month == activeSelectedMonth) {
             monthSummariesByCustomerId[customer.id]?.let { return it }
         }
-        val stored = billsByCustomer[customer.id].orEmpty().firstOrNull { it.billingMonth == month }
+        val stored = BillingCalculator.activeBillingCycleForMonth(
+            customer,
+            billsByCustomer[customer.id].orEmpty(),
+            month
+        )
         return BillingCalculator.computeCustomerMonthSummary(
             customer = customer,
             billingMonth = month,
@@ -748,6 +764,9 @@ class AdminViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy = _isBusy.asStateFlow()
 
+    private val _isUploadingStaffPhoto = MutableStateFlow(false)
+    val isUploadingStaffPhoto = _isUploadingStaffPhoto.asStateFlow()
+
     private val streamA = combine(
         messRepo.observeUserAccount(currentUserId),
         adminRepo.observeAllCustomers(),
@@ -813,13 +832,21 @@ class AdminViewModel(
         listOf(deposits, refunds, dailyBills, paymentAccounts, nameChangeRequests)
     }
 
+    private val streamE = combine(
+        adminRepo.observeAdminRegistrationPinConfig(isRootOwner),
+        adminRepo.observeAdminRegistrationRequests(isRootOwner)
+    ) { pinConfig, adminReqs ->
+        pinConfig to adminReqs
+    }
+
     @Suppress("UNCHECKED_CAST")
     val uiState: StateFlow<UiState<AdminDashboardData>> = combine(
         streamA,
         streamB,
         streamC,
-        streamD
-    ) { a, b, c, d ->
+        streamD,
+        streamE
+    ) { a, b, c, d, e ->
         val periodState = c[4] as PeriodSelectionState
         AdminDashboardData(
             userAccount = a[0] as? UserAccount,
@@ -839,6 +866,8 @@ class AdminViewModel(
             paymentAccounts = d[3] as PaymentAccountsConfig,
             users = c[2] as List<UserAccount>,
             authorizedAdmins = c[3] as List<AdminRecord>,
+            adminRegistrationPinConfig = e.first,
+            adminRequests = e.second,
             isRootOwner = isRootOwner,
             selectedMonth = periodState.selectedMonth,
             dashboardPeriod = periodState.toDashboardPeriod(),
@@ -958,9 +987,9 @@ class AdminViewModel(
         }
     }
 
-    fun seedDefaults() {
-        launchAction("Default catalog seeded") {
-            messRepo.seedDefaultCatalogIfEmpty()
+    fun reactivateMembershipFreshStart(customer: CustomerProfile, onDone: () -> Unit = {}) {
+        launchAction("Membership reactivated for fresh onboarding", onDone) {
+            adminRepo.reactivateMembershipFreshStartAdmin(customer)
         }
     }
 
@@ -1276,47 +1305,6 @@ class AdminViewModel(
         }
     }
 
-    fun saveExtraFoodItem(
-        existingId: String?,
-        name: String,
-        nameBn: String,
-        category: String,
-        pricePoisha: Long,
-        active: Boolean,
-        onDone: () -> Unit
-    ) {
-        launchAction("Extra food item saved", onDone) {
-            adminRepo.saveExtraFoodItemAdmin(existingId, name, nameBn, category, pricePoisha, active)
-        }
-    }
-
-    fun addManualExtraFood(
-        customer: CustomerProfile,
-        foodName: String,
-        foodItemId: String?,
-        mealType: String,
-        entryDate: String,
-        quantity: Long,
-        unitPricePoisha: Long,
-        note: String?,
-        submissionToken: String,
-        onDone: () -> Unit
-    ) {
-        launchAction("Extra food entry added for ${customer.fullName}", onDone) {
-            adminRepo.addManualExtraFoodAdmin(
-                customer = customer,
-                foodName = foodName,
-                foodItemId = foodItemId,
-                mealType = mealType,
-                entryDate = entryDate,
-                quantity = quantity,
-                unitPricePoisha = unitPricePoisha,
-                note = note,
-                submissionToken = submissionToken
-            )
-        }
-    }
-
     fun addManualExtraFoodBatch(
         customer: CustomerProfile,
         items: List<ExtraFoodDraftItem>,
@@ -1514,6 +1502,59 @@ class AdminViewModel(
         }
     }
 
+    fun updateOwnStaffProfilePhoto(
+        context: Context,
+        imageUri: Uri,
+        onDone: () -> Unit = {}
+    ) {
+        if (_isUploadingStaffPhoto.value || _isBusy.value) return
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            _isUploadingStaffPhoto.value = true
+            val res = try {
+                val bytes = ProfileImageHelper.compressProfileImage(appContext, imageUri)
+                val upload = messRepo.uploadOwnStaffProfilePhoto(bytes).getOrThrow()
+                adminRepo.updateOwnStaffProfilePhotoAdmin(upload.secureUrl, upload.publicId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+            _isUploadingStaffPhoto.value = false
+            res.onSuccess {
+                _actionMessage.value = "Profile photo updated"
+                onDone()
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Failed to update profile photo"
+            }
+        }
+    }
+
+    fun saveAdminRegistrationPin(
+        rawPin: String,
+        onDone: () -> Unit = {}
+    ) {
+        launchAction("Admin Registration PIN saved", onDone) {
+            adminRepo.saveAdminRegistrationPinAdmin(rawPin = rawPin, isRootOwner = isRootOwner)
+        }
+    }
+
+    fun reviewAdminRegistrationRequest(
+        request: AdminRegistrationRequest,
+        approve: Boolean,
+        rejectionReason: String? = null,
+        onDone: () -> Unit = {}
+    ) {
+        val msg = if (approve) "Admin access approved for ${request.fullName}" else "Admin request rejected"
+        launchAction(msg, onDone) {
+            adminRepo.reviewAdminRegistrationRequestAdmin(
+                request = request,
+                approve = approve,
+                rejectionReason = rejectionReason
+            )
+        }
+    }
+
     fun verifyOrRejectPayment(payment: PaymentRecord, verify: Boolean) {
         launchAction(if (verify) "Payment verified" else "Payment rejected") {
             adminRepo.verifyOrRejectPaymentAdmin(payment, verify)
@@ -1585,42 +1626,6 @@ class AdminViewModel(
         }
     }
 
-    fun generateCustomerBill(customer: CustomerProfile, billingMonth: String) {
-        launchAction("Bill refreshed for ${customer.fullName} ($billingMonth)") {
-            adminRepo.generateOrUpdateBillAdmin(customer, billingMonth)
-        }
-    }
-
-    fun generateAllBills(customers: List<CustomerProfile>, billingMonth: String) {
-        launchAction("Monthly bills updated for $billingMonth") {
-            adminRepo.generateAllMonthlyBillsAdmin(customers, billingMonth)
-        }
-    }
-
-    fun cleanupPreJoiningEmptyBills(customers: List<CustomerProfile>, billingCycles: List<BillingCycle>) {
-        if (_isBusy.value) return
-        viewModelScope.launch {
-            _isBusy.value = true
-            val res = adminRepo.removeConfirmedPreJoiningEmptyBillsAdmin(customers, billingCycles)
-            _isBusy.value = false
-            res.onSuccess { count ->
-                _actionMessage.value = if (count > 0) {
-                    "Cleaned $count empty pre-joining billing record(s)"
-                } else {
-                    "No empty pre-joining billing records found"
-                }
-            }.onFailure { err ->
-                _actionMessage.value = err.localizedMessage ?: "Cleanup failed"
-            }
-        }
-    }
-
-    fun toggleBillLock(bill: BillingCycle, locked: Boolean) {
-        launchAction(if (locked) "Bill locked" else "Bill unlocked") {
-            adminRepo.toggleBillLockAdmin(bill, locked)
-        }
-    }
-
     fun updateSettings(
         messName: String,
         address: String,
@@ -1654,6 +1659,30 @@ class AdminViewModel(
                 _actionMessage.value = summary
             }.onFailure { err ->
                 _actionMessage.value = err.localizedMessage ?: "Failed to save settings"
+            }
+            onResult(res)
+        }
+    }
+
+    fun updateContactAdminSetting(
+        option: ContactAdminOption,
+        isRootOwner: Boolean,
+        onResult: (Result<String>) -> Unit = {}
+    ) {
+        if (!isRootOwner || _isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = adminRepo.updateContactAdminSettingAdmin(
+                selectedContactAdminUid = option.uid,
+                selectedContactAdminName = option.name,
+                selectedContactAdminRole = option.roleLabel.ifBlank { "Admin" },
+                selectedContactAdminPhone = option.phone
+            )
+            _isBusy.value = false
+            res.onSuccess { summary ->
+                _actionMessage.value = summary
+            }.onFailure { err ->
+                _actionMessage.value = err.localizedMessage ?: "Failed to update contact admin"
             }
             onResult(res)
         }

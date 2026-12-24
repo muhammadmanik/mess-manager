@@ -6,6 +6,8 @@ import com.example.data.model.AbsenceRequest
 import com.example.data.model.AdminPromotionEligibilityResult
 import com.example.data.model.AdminPromotionValidator
 import com.example.data.model.AdminRecord
+import com.example.data.model.AdminRegistrationPinConfig
+import com.example.data.model.AdminRegistrationRequest
 import com.example.data.model.AppNotification
 import com.example.data.model.AuditLog
 import com.example.data.model.BillingCycle
@@ -48,6 +50,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.util.UUID
 
 class AdminOperationsRepository(
     private val db: FirebaseFirestore,
@@ -282,6 +285,186 @@ class AdminOperationsRepository(
                 }
                 .catch { e -> logFlowError(e, OperationType.LIST, "admins", uid); throw e }
         )
+    }
+
+    fun observeAdminRegistrationPinConfig(isRootOwner: Boolean): Flow<AdminRegistrationPinConfig> = flow {
+        val uid = requireAdminUid()
+        if (!isRootOwner) {
+            emit(AdminRegistrationPinConfig())
+            return@flow
+        }
+        emitAll(
+            db.collection("app_config").document("admin_registration").snapshots()
+                .map { snap ->
+                    snap.toObject(AdminRegistrationPinConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?: AdminRegistrationPinConfig()
+                }
+                .catch { e ->
+                    logFlowError(e, OperationType.GET, "app_config/admin_registration", uid)
+                    emit(AdminRegistrationPinConfig())
+                }
+        )
+    }
+
+    fun observeAdminRegistrationRequests(isRootOwner: Boolean): Flow<List<AdminRegistrationRequest>> = flow {
+        val uid = requireAdminUid()
+        if (!isRootOwner) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("admin_requests").snapshots()
+                .map { snap ->
+                    snap.toObjects(AdminRegistrationRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { e ->
+                    logFlowError(e, OperationType.LIST, "admin_requests", uid)
+                    emit(emptyList())
+                }
+        )
+    }
+
+    suspend fun saveAdminRegistrationPinAdmin(
+        rawPin: String,
+        isRootOwner: Boolean
+    ): Result<Unit> {
+        val docRef = db.collection("app_config").document("admin_registration")
+        return try {
+            val actorUid = requireRootOwnerUid()
+            require(isRootOwner) { "Only the Root Owner can set the Admin Registration PIN." }
+            val cleanPin = rawPin.trim()
+            require(AdminRegistrationPinConfig.isValidPinFormat(cleanPin)) {
+                "PIN must be 4 to 12 digits."
+            }
+            val config = AdminRegistrationPinConfig(
+                pinHash = AdminRegistrationPinConfig.hashPin(cleanPin),
+                pinLength = cleanPin.length,
+                updatedBy = actorUid
+            )
+            docRef.set(config.toCreateMap(actorUid)).await()
+            logAudit("ADMIN_PIN_UPDATED", "app_config", "admin_registration", "Owner updated Admin Registration PIN (${cleanPin.length} digits)")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun reviewAdminRegistrationRequestAdmin(
+        request: AdminRegistrationRequest,
+        approve: Boolean,
+        rejectionReason: String? = null
+    ): Result<Unit> {
+        val targetUid = request.userId.ifBlank { request.id }.trim()
+        val reqRef = db.collection("admin_requests").document(targetUid.ifEmpty { "invalid" })
+        val adminRef = db.collection("admins").document(targetUid.ifEmpty { "invalid" })
+        val userRef = db.collection("users").document(targetUid.ifEmpty { "invalid" })
+        return try {
+            val actorUid = requireRootOwnerUid()
+            require(targetUid.isNotEmpty() && targetUid.matches(Regex("^[a-zA-Z0-9_\\-]+$"))) {
+                "Invalid applicant user ID."
+            }
+            require(targetUid != actorUid) { "Cannot review your own request." }
+            val cleanReason = rejectionReason?.trim()?.takeIf { it.isNotEmpty() }?.take(300)
+
+            db.runTransaction { tx ->
+                val reqSnap = tx.get(reqRef)
+                if (!reqSnap.exists()) {
+                    throw IllegalStateException("Admin registration request not found.")
+                }
+                val userSnap = tx.get(userRef)
+                val adminSnap = tx.get(adminRef)
+
+                val reqUpdates = mutableMapOf<String, Any>(
+                    "status" to if (approve) AdminRegistrationRequest.STATUS_APPROVED else AdminRegistrationRequest.STATUS_REJECTED,
+                    "reviewedBy" to actorUid,
+                    "reviewedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (approve) {
+                    reqUpdates["rejectionReason"] = FieldValue.delete()
+                } else if (cleanReason != null) {
+                    reqUpdates["rejectionReason"] = cleanReason
+                }
+                tx.update(reqRef, reqUpdates)
+
+                if (approve) {
+                    if (!adminSnap.exists()) {
+                        val label = request.fullName.trim().ifBlank { "Admin" }.take(100)
+                        val record = AdminRecord(
+                            uid = targetUid,
+                            label = label,
+                            email = request.email?.trim()?.takeIf { it.isNotEmpty() },
+                            phone = request.phone?.trim()?.takeIf { it.isNotEmpty() },
+                            addedBy = actorUid
+                        )
+                        tx.set(adminRef, record.toCreateMap())
+                    }
+                    val userUpdates = mutableMapOf<String, Any>(
+                        "role" to "admin",
+                        "status" to "active",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    request.fullName.trim().takeIf { it.isNotEmpty() }?.let { userUpdates["fullName"] = it.take(100) }
+                    request.phone?.trim()?.takeIf { it.isNotEmpty() }?.let { userUpdates["phone"] = it.take(30) }
+                    request.profileImageUrl?.trim()?.takeIf { it.startsWith("https://") }?.let {
+                        userUpdates["profileImageUrl"] = it.take(1024)
+                    }
+                    request.profileImagePublicId?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                        userUpdates["profileImagePublicId"] = it.take(256)
+                    }
+                    if (userSnap.exists()) {
+                        tx.update(userRef, userUpdates)
+                    } else {
+                        val base = mutableMapOf<String, Any>(
+                            "userId" to targetUid,
+                            "fullName" to request.fullName.trim().ifBlank { "Admin" }.take(100),
+                            "role" to "admin",
+                            "language" to "en",
+                            "status" to "active",
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        request.email?.trim()?.takeIf { it.isNotEmpty() }?.let { base["email"] = it.take(150) }
+                        request.phone?.trim()?.takeIf { it.isNotEmpty() }?.let { base["phone"] = it.take(30) }
+                        request.profileImageUrl?.trim()?.takeIf { it.startsWith("https://") }?.let { base["profileImageUrl"] = it.take(1024) }
+                        request.profileImagePublicId?.trim()?.takeIf { it.isNotEmpty() }?.let { base["profileImagePublicId"] = it.take(256) }
+                        tx.set(userRef, base)
+                    }
+                }
+            }.await()
+
+            if (approve) {
+                logAudit("ADMIN_REQUEST_APPROVED", "admin_request", targetUid, "Approved Admin access for ${request.fullName}")
+                sendCustomerNotification(
+                    userId = targetUid,
+                    title = "Admin Access Approved",
+                    titleBn = "অ্যাডমিন অ্যাক্সেস অনুমোদিত হয়েছে",
+                    message = "Your Admin registration has been approved by the Owner. Welcome!",
+                    messageBn = "মালিক আপনার অ্যাডমিন নিবন্ধন অনুমোদন করেছেন। স্বাগতম!",
+                    category = "customer"
+                )
+            } else {
+                logAudit("ADMIN_REQUEST_REJECTED", "admin_request", targetUid, "Rejected Admin request for ${request.fullName}")
+                sendCustomerNotification(
+                    userId = targetUid,
+                    title = "Admin Request Rejected",
+                    titleBn = "অ্যাডমিন আবেদন প্রত্যাখ্যাত হয়েছে",
+                    message = cleanReason ?: "Your Admin registration request was rejected by the Owner.",
+                    messageBn = cleanReason ?: "মালিক আপনার অ্যাডমিন নিবন্ধনের আবেদন প্রত্যাখ্যান করেছেন।",
+                    category = "customer"
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, reqRef.path)
+            Result.failure(e)
+        }
     }
 
     private fun requireRootOwnerUid(): String {
@@ -1322,18 +1505,31 @@ class AdminOperationsRepository(
                                 .whereEqualTo("customerId", customer.id)
                                 .get().await()
                                 .toObjects(ExtraFoodEntry::class.java)
+                                .filter { BillingCalculator.isFromCurrentMembership(customer, it.createdAt, it.entryDate, it.billingMonth) }
                             val dailyBills = db.collection("daily_bills")
                                 .whereEqualTo("customerId", customer.id)
                                 .get().await()
                                 .toObjects(DailyBill::class.java)
+                                .filter { BillingCalculator.isFromCurrentMembership(customer, it.createdAt, it.billDate, it.billingMonth) }
                             val payments = db.collection("payments")
                                 .whereEqualTo("customerId", customer.id)
                                 .get().await()
                                 .toObjects(PaymentRecord::class.java)
+                                .filter { BillingCalculator.isFromCurrentMembership(customer, it.createdAt, it.paymentDate, it.billingMonth) }
 
-                            val switchBillRef = db.collection("billing_cycles").document("${customer.id}_$effMonth")
-                            val existingBill = switchBillRef.get().await()
-                                .toObject(BillingCycle::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            val monthBills = db.collection("billing_cycles")
+                                .whereEqualTo("customerId", customer.id)
+                                .whereEqualTo("billingMonth", effMonth)
+                                .get().await()
+                                .toObjects(BillingCycle::class.java)
+                            val existingBill = BillingCalculator.activeBillingCycleForMonth(customer, monthBills, effMonth)
+                            val canonicalId = "${customer.id}_$effMonth"
+                            val canonicalSnap = db.collection("billing_cycles").document(canonicalId).get().await()
+                            val switchBillRef = when {
+                                existingBill != null -> db.collection("billing_cycles").document(existingBill.id)
+                                !canonicalSnap.exists() -> db.collection("billing_cycles").document(canonicalId)
+                                else -> db.collection("billing_cycles").document("${canonicalId}_r${System.currentTimeMillis()}")
+                            }
                             if (existingBill == null || !existingBill.locked) {
                                 val extraTotal = entries
                                     .filter { it.billingMonth == effMonth && it.status in BillingCalculator.BILLED_EXTRA_FOOD_STATUSES }
@@ -2296,34 +2492,6 @@ class AdminOperationsRepository(
         }
     }
 
-    suspend fun addManualExtraFoodAdmin(
-        customer: CustomerProfile,
-        foodName: String,
-        foodItemId: String?,
-        mealType: String,
-        entryDate: String,
-        quantity: Long,
-        unitPricePoisha: Long,
-        note: String?,
-        submissionToken: String
-    ): Result<Unit> {
-        return addManualExtraFoodBatchAdmin(
-            customer = customer,
-            items = listOf(
-                ExtraFoodDraftItem(
-                    foodItemId = foodItemId,
-                    foodName = foodName,
-                    quantity = quantity,
-                    unitPricePoisha = unitPricePoisha
-                )
-            ),
-            mealType = mealType,
-            entryDate = entryDate,
-            note = note,
-            submissionToken = submissionToken
-        )
-    }
-
     suspend fun addManualExtraFoodBatchAdmin(
         customer: CustomerProfile,
         items: List<ExtraFoodDraftItem>,
@@ -2863,11 +3031,15 @@ class AdminOperationsRepository(
                     val currentRefunded = depSnap.getLong("refundedAmountPoisha")
                         ?: custSnap.getLong("securityDepositRefundedPoisha")
                         ?: 0L
+                    val currentRemaining = (currentDep - currentRefunded).coerceAtLeast(0L)
                     val updatedOriginal = currentDep + payment.amountPoisha
                     val updatedRemaining = (updatedOriginal - currentRefunded).coerceAtLeast(0L)
-                    val updatedStatus = if (updatedRemaining > 0L) {
-                        if (currentRefunded > 0L) "partially_refunded" else "held"
-                    } else "refunded"
+                    val updatedStatus = when {
+                        updatedRemaining <= 0L -> "refunded"
+                        currentRemaining == 0L -> "held"
+                        currentRefunded > 0L -> "partially_refunded"
+                        else -> "held"
+                    }
 
                     tx.update(
                         docRef,
@@ -2978,7 +3150,8 @@ class AdminOperationsRepository(
         paymentDate: String,
         notes: String?
     ): Result<Unit> {
-        val paymentId = "dep_add_admin_${customer.id}_${System.currentTimeMillis()}"
+        val token = UUID.randomUUID().toString().replace("-", "").take(20)
+        val paymentId = "dep_add_admin_${customer.id}_$token"
         val payRef = db.collection("payments").document(paymentId)
         val custRef = db.collection("customers").document(customer.id)
         val depRef = db.collection("security_deposits").document(customer.id)
@@ -3010,11 +3183,15 @@ class AdminOperationsRepository(
                 val currentRefunded = depSnap.getLong("refundedAmountPoisha")
                     ?: custSnap.getLong("securityDepositRefundedPoisha")
                     ?: 0L
+                val currentRemaining = (currentOriginal - currentRefunded).coerceAtLeast(0L)
                 val updatedOriginal = currentOriginal + amountPoisha
                 val updatedRemaining = (updatedOriginal - currentRefunded).coerceAtLeast(0L)
-                val updatedStatus = if (updatedRemaining > 0L) {
-                    if (currentRefunded > 0L) "partially_refunded" else "held"
-                } else "refunded"
+                val updatedStatus = when {
+                    updatedRemaining <= 0L -> "refunded"
+                    currentRemaining == 0L -> "held"
+                    currentRefunded > 0L -> "partially_refunded"
+                    else -> "held"
+                }
 
                 val payment = PaymentRecord(
                     userId = customer.userId,
@@ -3263,9 +3440,81 @@ class AdminOperationsRepository(
             val newStatus = if (approve) "approved" else "rejected"
             val cleanReason = rejectionReason?.trim()?.takeIf { it.isNotEmpty() }?.take(250)
 
+            val normalizedNewPhone = if (approve && request.hasPhoneChange()) {
+                val rawNew = request.requestedPhone.orEmpty().trim()
+                PhoneUtils.formatBangladeshPhoneNumber(rawNew)
+                    ?: PhoneUtils.formatToE164("+880", rawNew, false).getOrElse {
+                        throw IllegalArgumentException("Requested phone number format is invalid.")
+                    }
+            } else null
+
+            val newPhoneDigits = normalizedNewPhone?.let { PhoneUtils.normalizeToDigits(it) }
+
+            if (approve && normalizedNewPhone != null && newPhoneDigits != null) {
+                // Pre-transaction check across active customers and users to prevent duplicate phone ownership
+                val matchingCustomers = db.collection("customers")
+                    .whereEqualTo("phone", normalizedNewPhone)
+                    .get().await()
+                val conflictCustomer = matchingCustomers.documents.firstOrNull { doc ->
+                    doc.id != request.customerId &&
+                        doc.getString("userId") != request.userId &&
+                        doc.getString("status") != "closed"
+                }
+                if (conflictCustomer != null) {
+                    throw IllegalStateException("This phone number is already registered to another active member.")
+                }
+
+                val matchingUsers = db.collection("users")
+                    .whereEqualTo("phone", normalizedNewPhone)
+                    .get().await()
+                val conflictUser = matchingUsers.documents.firstOrNull { doc ->
+                    doc.id != request.userId &&
+                        doc.getString("userId") != request.userId &&
+                        doc.getString("status") != "closed"
+                }
+                if (conflictUser != null) {
+                    throw IllegalStateException("This phone number is already registered to another active account.")
+                }
+            }
+
             db.runTransaction { tx ->
+                // 1. All reads before any writes
                 val custSnap = if (approve && request.customerId.isNotBlank()) tx.get(custRef) else null
                 val userSnap = if (approve && request.userId.isNotBlank()) tx.get(userRef) else null
+
+                val oldPhoneRaw = if (approve && normalizedNewPhone != null) {
+                    listOf(
+                        custSnap?.getString("phone"),
+                        userSnap?.getString("phone"),
+                        request.currentPhone
+                    ).firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
+                } else ""
+                val oldNormalizedPhone = if (oldPhoneRaw.isNotBlank()) {
+                    PhoneUtils.formatBangladeshPhoneNumber(oldPhoneRaw)
+                        ?: PhoneUtils.formatToE164("+880", oldPhoneRaw, false).getOrNull()
+                        ?: oldPhoneRaw
+                } else ""
+                val oldPhoneDigits = PhoneUtils.normalizeToDigits(oldNormalizedPhone)
+
+                val newIndexRef = if (approve && newPhoneDigits != null && newPhoneDigits.length in 8..15) {
+                    db.collection("phone_index").document(newPhoneDigits)
+                } else null
+                val oldIndexRef = if (approve && oldPhoneDigits.length in 8..15 && oldPhoneDigits != newPhoneDigits) {
+                    db.collection("phone_index").document(oldPhoneDigits)
+                } else null
+
+                val newIndexSnap = newIndexRef?.let { tx.get(it) }
+                val oldIndexSnap = oldIndexRef?.let { tx.get(it) }
+
+                if (newIndexSnap != null && newIndexSnap.exists()) {
+                    val ownerUid = newIndexSnap.getString("uid")
+                    val isActive = newIndexSnap.getBoolean("active") != false
+                    if (isActive && !ownerUid.isNullOrBlank() && ownerUid != request.userId) {
+                        throw IllegalStateException("This phone number is already registered to another account.")
+                    }
+                }
+
+                // 2. All writes
                 val updates = mutableMapOf<String, Any>(
                     "status" to newStatus,
                     "reviewedBy" to adminUid,
@@ -3276,47 +3525,103 @@ class AdminOperationsRepository(
                 }
                 tx.update(reqRef, updates)
                 if (approve) {
-                    if (custSnap != null && custSnap.exists()) {
-                        tx.update(
-                            custRef,
-                            mapOf(
-                                "fullName" to request.requestedName.trim().take(100),
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        )
+                    val profileUpdates = mutableMapOf<String, Any>(
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (request.hasNameChange()) {
+                        profileUpdates["fullName"] = request.requestedName.trim().take(100)
                     }
-                    if (userSnap != null && userSnap.exists()) {
-                        tx.update(
-                            userRef,
-                            mapOf(
-                                "fullName" to request.requestedName.trim().take(100),
+                    if (normalizedNewPhone != null) {
+                        profileUpdates["phone"] = normalizedNewPhone.take(30)
+                    }
+                    if (profileUpdates.size > 1) {
+                        if (custSnap != null && custSnap.exists()) {
+                            tx.update(custRef, profileUpdates)
+                        }
+                        if (userSnap != null && userSnap.exists()) {
+                            tx.update(userRef, profileUpdates)
+                        }
+                    }
+
+                    if (newIndexRef != null && normalizedNewPhone != null) {
+                        val hasVerifiedRealEmail = !userSnap?.getString("email").isNullOrBlank() ||
+                            !custSnap?.getString("email").isNullOrBlank()
+                        val resolvedAuthEmail = oldIndexSnap?.getString("authEmail")
+                            ?.trim()
+                            ?.takeIf { PhoneUtils.isInternalPhoneEmail(it) }
+                            ?: newIndexSnap?.getString("authEmail")
+                                ?.trim()
+                                ?.takeIf {
+                                    PhoneUtils.isInternalPhoneEmail(it) &&
+                                        newIndexSnap.getString("uid") == request.userId
+                                }
+                            ?: if (!hasVerifiedRealEmail && oldPhoneDigits.length in 8..15) {
+                                PhoneUtils.phoneToInternalEmail(oldNormalizedPhone)
+                            } else null
+
+                        val newIndexMap = mutableMapOf<String, Any>(
+                            "uid" to request.userId,
+                            "phone" to normalizedNewPhone,
+                            "active" to true,
+                            "createdAt" to (newIndexSnap?.getTimestamp("createdAt") ?: FieldValue.serverTimestamp()),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        if (resolvedAuthEmail != null) {
+                            newIndexMap["authEmail"] = resolvedAuthEmail
+                        }
+                        tx.set(newIndexRef, newIndexMap)
+
+                        if (oldIndexRef != null) {
+                            val tombstoneMap = mutableMapOf<String, Any>(
+                                "uid" to request.userId,
+                                "phone" to oldNormalizedPhone.ifBlank { "+$oldPhoneDigits" },
+                                "active" to false,
+                                "createdAt" to (oldIndexSnap?.getTimestamp("createdAt") ?: FieldValue.serverTimestamp()),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
-                        )
+                            tx.set(oldIndexRef, tombstoneMap)
+                        }
                     }
                 }
             }.await()
+
+            val changeParts = buildList {
+                if (request.hasNameChange()) add("Name: ${request.currentName} -> ${request.requestedName}")
+                if (request.hasPhoneChange()) add("Phone: ${request.currentPhone.orEmpty().ifBlank { "—" }} -> ${normalizedNewPhone ?: request.requestedPhone.orEmpty()}")
+            }.ifEmpty { listOf("${request.currentName} -> ${request.requestedName}") }
+            val changeSummary = changeParts.joinToString(", ")
+
+            val notifLabelEn = when (request.effectiveRequestType()) {
+                "both" -> "Profile Update"
+                "phone" -> "Phone Number Change"
+                else -> "Name Change"
+            }
+            val notifLabelBn = when (request.effectiveRequestType()) {
+                "both" -> "প্রোফাইল আপডেট"
+                "phone" -> "মোবাইল নম্বর পরিবর্তন"
+                else -> "নাম পরিবর্তন"
+            }
 
             logAudit(
                 action = "NAME_CHANGE_${newStatus.uppercase()}",
                 entityType = "name_change_request",
                 entityId = request.id,
-                summary = "${request.currentName} -> ${request.requestedName} ($newStatus)",
+                summary = "$changeSummary ($newStatus)",
                 customerId = request.customerId
             )
             sendCustomerNotification(
                 userId = request.userId,
-                title = if (approve) "Name Change Approved" else "Name Change Rejected",
-                titleBn = if (approve) "নাম পরিবর্তন অনুমোদিত হয়েছে" else "নাম পরিবর্তন বাতিল হয়েছে",
+                title = if (approve) "$notifLabelEn Approved" else "$notifLabelEn Rejected",
+                titleBn = if (approve) "$notifLabelBn অনুমোদিত হয়েছে" else "$notifLabelBn বাতিল হয়েছে",
                 message = if (approve) {
-                    "Your profile name has been updated to ${request.requestedName}."
+                    "Your profile update ($changeSummary) has been approved."
                 } else {
-                    "Your request to change name to ${request.requestedName} was rejected${cleanReason?.let { ": $it" } ?: "."}"
+                    "Your $notifLabelEn request ($changeSummary) was rejected${cleanReason?.let { ": $it" } ?: "."}"
                 },
                 messageBn = if (approve) {
-                    "আপনার প্রোফাইল নাম পরিবর্তন করে ${request.requestedName} করা হয়েছে।"
+                    "আপনার $notifLabelBn ($changeSummary) অনুমোদিত হয়েছে।"
                 } else {
-                    "আপনার নাম পরিবর্তন করে ${request.requestedName} করার অনুরোধ বাতিল হয়েছে${cleanReason?.let { ": $it" } ?: "।"}"
+                    "আপনার $notifLabelBn অনুরোধ ($changeSummary) বাতিল হয়েছে${cleanReason?.let { ": $it" } ?: "।"}"
                 },
                 category = "customer"
             )
@@ -3335,8 +3640,8 @@ class AdminOperationsRepository(
         otherChargesPoisha: Long = 0L,
         lockBill: Boolean = false
     ): Result<Unit> {
-        val billId = "${customer.id}_${billingMonth}"
-        val billRef = db.collection("billing_cycles").document(billId)
+        val canonicalBillId = "${customer.id}_${billingMonth}"
+        var billRef = db.collection("billing_cycles").document(canonicalBillId)
         return try {
             requireAdminUid()
             val startMonth = BillingCalculator.effectiveStartMonth(customer)
@@ -3350,10 +3655,23 @@ class AdminOperationsRepository(
                 }
             }
 
-            val existingSnap = billRef.get().await()
-            val existingBill = existingSnap.toObject(BillingCycle::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-            if (existingBill != null && existingBill.locked && !lockBill) {
-                return Result.success(Unit)
+            val monthBills = db.collection("billing_cycles")
+                .whereEqualTo("customerId", customer.id)
+                .whereEqualTo("billingMonth", billingMonth)
+                .get().await()
+                .toObjects(BillingCycle::class.java)
+            val existingBill = BillingCalculator.activeBillingCycleForMonth(customer, monthBills, billingMonth)
+            if (existingBill != null) {
+                billRef = db.collection("billing_cycles").document(existingBill.id)
+                if (existingBill.locked && !lockBill) {
+                    return Result.success(Unit)
+                }
+            } else {
+                val canonicalSnap = billRef.get().await()
+                if (canonicalSnap.exists()) {
+                    // Preserve historical pre-reactivation locked/closure doc and create a new active doc for this cycle
+                    billRef = db.collection("billing_cycles").document("${canonicalBillId}_r${System.currentTimeMillis()}")
+                }
             }
 
             val settingsSnap = db.collection("settings").document("general").get().await()
@@ -3556,8 +3874,19 @@ class AdminOperationsRepository(
             }
 
             val leavingMonth = leavingDate.take(7)
-            val billId = "${customer.id}_$leavingMonth"
-            val billRef = db.collection("billing_cycles").document(billId)
+            val canonicalBillId = "${customer.id}_$leavingMonth"
+            val monthBills = db.collection("billing_cycles")
+                .whereEqualTo("customerId", customer.id)
+                .whereEqualTo("billingMonth", leavingMonth)
+                .get().await()
+                .toObjects(BillingCycle::class.java)
+            val activeCycle = BillingCalculator.activeBillingCycleForMonth(customer, monthBills, leavingMonth)
+            val canonicalRef = db.collection("billing_cycles").document(canonicalBillId)
+            val billRef = when {
+                activeCycle != null -> db.collection("billing_cycles").document(activeCycle.id)
+                !canonicalRef.get().await().exists() -> canonicalRef
+                else -> db.collection("billing_cycles").document("${canonicalBillId}_r${cleanToken.take(16)}")
+            }
             val depositRef = db.collection("security_deposits").document(customer.id)
             val refundDocRef = db.collection("refunds").document("close_ref_$cleanToken")
 
@@ -3798,92 +4127,90 @@ class AdminOperationsRepository(
         }
     }
 
-    suspend fun removeConfirmedPreJoiningEmptyBillsAdmin(
-        customers: List<CustomerProfile>,
-        billingCycles: List<BillingCycle>
-    ): Result<Int> {
+    suspend fun reactivateMembershipFreshStartAdmin(customer: CustomerProfile): Result<Unit> {
+        val custRef = db.collection("customers").document(customer.id)
         return try {
             requireAdminUid()
-            val byCustomer = customers.associateBy { it.id }
-            val candidates = billingCycles.filter { bill ->
-                val cust = byCustomer[bill.customerId] ?: return@filter false
-                val startMonth = BillingCalculator.effectiveStartMonth(cust)
-                !bill.locked &&
-                    !bill.closureBill &&
-                    bill.billingMonth < startMonth &&
-                    bill.finalBillPoisha == 0L &&
-                    bill.totalPaidPoisha == 0L &&
-                    bill.packagePricePoisha == 0L &&
-                    bill.extraFoodTotalPoisha == 0L &&
-                    bill.absenceDeductionPoisha == 0L &&
-                    bill.otherChargesPoisha == 0L
+            require(customer.status == "closed") {
+                "Only closed memberships can be reactivated."
             }
-            if (candidates.isNotEmpty()) {
-                candidates.chunked(400).forEach { chunk ->
-                    db.runBatch { batch ->
-                        chunk.forEach { bill ->
-                            batch.delete(db.collection("billing_cycles").document(bill.id))
-                        }
-                    }.await()
+            val today = BillingCalculator.todayDate()
+            db.runTransaction { tx ->
+                val snap = tx.get(custRef)
+                val latest = snap.toObject(CustomerProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: throw IllegalStateException("Customer record not found.")
+                if (latest.status != "closed") {
+                    throw IllegalStateException("Membership is not closed.")
                 }
-                logAudit(
-                    action = "PREJOIN_EMPTY_BILLS_CLEANED",
-                    entityType = "billing_cycle",
-                    entityId = "cleanup",
-                    summary = "Removed ${candidates.size} empty pre-joining billing cycle record(s) with zero financial values"
-                )
-            }
-            Result.success(candidates.size)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, "billing_cycles")
-            Result.failure(e)
-        }
-    }
-
-    suspend fun toggleBillLockAdmin(bill: BillingCycle, locked: Boolean): Result<Unit> {
-        val docRef = db.collection("billing_cycles").document(bill.id)
-        return try {
-            requireAdminUid()
-            docRef.update(
-                mapOf(
-                    "locked" to locked,
-                    "status" to if (locked && bill.remainingDuePoisha > 0) "finalized" else bill.status,
+                val resetUpdates = mutableMapOf<String, Any>(
+                    "status" to CustomerStatus.PENDING.key,
+                    "billingType" to "",
+                    "billingTypeEffectiveDate" to "",
+                    "packageId" to "",
+                    "packageName" to "",
+                    "packagePricePoisha" to 0L,
+                    "joiningDate" to today,
+                    "mealStartingDate" to "",
+                    "leavingDate" to "",
+                    "creditBalancePoisha" to 0L,
+                    "initialAdvanceCompleted" to false,
+                    "initialAdvanceAmountPoisha" to 0L,
+                    "securityDepositPoisha" to 0L,
+                    "securityDepositDate" to "",
+                    "securityDepositStatus" to "held",
+                    "securityDepositRefundedPoisha" to 0L,
+                    "securityDepositRefundDate" to "",
+                    "depositRequestStatus" to FieldValue.delete(),
+                    "securityDepositReviewedBy" to FieldValue.delete(),
+                    "securityDepositReviewedAt" to FieldValue.delete(),
+                    "securityDepositRejectionReason" to FieldValue.delete(),
+                    "packageEffectiveDate" to FieldValue.delete(),
+                    "absenceDeductionPerDayPoisha" to FieldValue.delete(),
+                    "mealsPerDay" to FieldValue.delete(),
+                    "rejectionReasonCode" to FieldValue.delete(),
+                    "rejectedByUid" to FieldValue.delete(),
+                    "rejectedByName" to FieldValue.delete(),
+                    "rejectedByPhone" to FieldValue.delete(),
+                    "rejectedAt" to FieldValue.delete(),
+                    "rejectionMessage" to FieldValue.delete(),
+                    "reactivatedAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+                tx.update(custRef, resetUpdates)
+            }.await()
+
+            if (customer.userId.isNotBlank() && !customer.userId.startsWith("managed_")) {
+                val userRef = db.collection("users").document(customer.userId)
+                if (userRef.get().await().exists()) {
+                    userRef.update(
+                        mapOf(
+                            "status" to CustomerStatus.PENDING.key,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+
             logAudit(
-                action = if (locked) "BILL_LOCKED" else "BILL_UNLOCKED",
-                entityType = "billing_cycle",
-                entityId = bill.id,
-                summary = "${bill.customerName} (${bill.billingMonth}) locked=$locked",
-                customerId = bill.customerId
+                action = "MEMBERSHIP_REACTIVATED",
+                entityType = "customer",
+                entityId = customer.id,
+                summary = "Reactivated membership for ${customer.fullName} with fresh Day 1 onboarding (zero carryover, historical records preserved)",
+                customerId = customer.id
+            )
+            sendCustomerNotification(
+                userId = customer.userId,
+                title = "Membership Reactivated — Setup Required",
+                titleBn = "সদস্যপদ পুনরায় চালু হয়েছে — নতুন সেটআপ প্রয়োজন",
+                message = "Your membership has been reactivated for a fresh start. Please choose your billing type, submit a new security deposit, and pick your meal start date.",
+                messageBn = "আপনার সদস্যপদ নতুনভাবে চালু করা হয়েছে। অনুগ্রহ করে বিলিং ধরন নির্বাচন করুন, নতুন জামানত জমা দিন এবং খাবার শুরুর তারিখ নির্ধারণ করুন।",
+                category = "customer"
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun generateAllMonthlyBillsAdmin(customers: List<CustomerProfile>, billingMonth: String): Result<Unit> {
-        return try {
-            requireAdminUid()
-            customers.filter { cust ->
-                cust.status == "active" &&
-                    BillingCalculator.effectiveStartMonth(cust) <= billingMonth
-            }.forEach { customer ->
-                generateOrUpdateBillAdmin(customer, billingMonth)
-            }
-            logAudit("BILLS_BATCH_GENERATED", "billing_cycle", billingMonth, "Generated/refreshed bills for $billingMonth")
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, "billing_cycles")
+            handleFirestoreError(e, OperationType.WRITE, custRef.path)
             Result.failure(e)
         }
     }
@@ -3950,6 +4277,58 @@ class AdminOperationsRepository(
             } else {
                 "Saved: ${changedParts.joinToString(", ")}."
             }
+            logAudit("SETTINGS_UPDATED", "settings", "general", summary)
+            Result.success(summary)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateContactAdminSettingAdmin(
+        selectedContactAdminUid: String,
+        selectedContactAdminName: String,
+        selectedContactAdminRole: String,
+        selectedContactAdminPhone: String
+    ): Result<String> {
+        val docRef = db.collection("settings").document("general")
+        return try {
+            requireAdminUid()
+            val cleanUid = selectedContactAdminUid.trim().take(128)
+            val cleanName = selectedContactAdminName.trim().take(100)
+            val cleanRole = selectedContactAdminRole.trim().take(40)
+            val cleanPhone = selectedContactAdminPhone.trim().take(30)
+            require(cleanName.isNotEmpty()) { "Please select an admin contact." }
+
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                val updates = mutableMapOf<String, Any>(
+                    "contactOwnerName" to cleanName,
+                    "selectedContactAdminUid" to cleanUid,
+                    "selectedContactAdminName" to cleanName,
+                    "selectedContactAdminRole" to cleanRole,
+                    "selectedContactAdminPhone" to cleanPhone,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (cleanPhone.isNotBlank()) {
+                    updates["phone"] = cleanPhone
+                }
+                docRef.update(updates).await()
+            } else {
+                val payload = MessSettings(
+                    phone = cleanPhone.ifBlank { "01700-000000" },
+                    contactOwnerName = cleanName,
+                    selectedContactAdminUid = cleanUid,
+                    selectedContactAdminName = cleanName,
+                    selectedContactAdminRole = cleanRole,
+                    selectedContactAdminPhone = cleanPhone
+                ).toCreateMap()
+                docRef.set(payload).await()
+            }
+
+            val summary = "Dashboard contact updated to $cleanName."
             logAudit("SETTINGS_UPDATED", "settings", "general", summary)
             Result.success(summary)
         } catch (e: CancellationException) {
@@ -4041,6 +4420,56 @@ class AdminOperationsRepository(
                 docRef.set(base).await()
             }
             logAudit("STAFF_PROFILE_UPDATED", "user", uid, "Updated own staff profile ($cleanName)")
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateOwnStaffProfilePhotoAdmin(
+        profileImageUrl: String,
+        profileImagePublicId: String
+    ): Result<Unit> {
+        val uid = try {
+            requireAdminUid()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        val docRef = db.collection("users").document(uid)
+        return try {
+            val cleanUrl = profileImageUrl.trim()
+            require(cleanUrl.startsWith("https://") && cleanUrl.length <= 1024) {
+                "Invalid profile photo URL."
+            }
+            val cleanId = profileImagePublicId.trim().take(256)
+            val snap = docRef.get().await()
+            if (snap.exists()) {
+                docRef.update(
+                    mapOf(
+                        "profileImageUrl" to cleanUrl,
+                        "profileImagePublicId" to cleanId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val base = mutableMapOf<String, Any>(
+                    "userId" to uid,
+                    "fullName" to actorName().take(100),
+                    "profileImageUrl" to cleanUrl,
+                    "profileImagePublicId" to cleanId,
+                    "role" to "admin",
+                    "language" to "en",
+                    "status" to "active",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                auth.currentUser?.email?.takeIf { it.isNotBlank() }?.let { base["email"] = it }
+                docRef.set(base).await()
+            }
+            logAudit("STAFF_PHOTO_UPDATED", "user", uid, "Updated own staff profile picture")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

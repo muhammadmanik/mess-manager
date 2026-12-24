@@ -2,9 +2,11 @@ package com.example.ui.admin
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,7 +23,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -57,7 +58,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -70,9 +70,19 @@ import com.example.data.model.BillingType
 import com.example.data.model.CustomerProfile
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Phone
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.AdminRegistrationPinConfig
+import com.example.data.model.AdminRegistrationRequest
 import com.example.data.model.PaymentAccountsConfig
 import com.example.data.model.PaymentRecord
 import com.example.ui.components.CustomerAvatar
@@ -81,12 +91,18 @@ import com.example.ui.components.IsoDatePickerField
 import com.example.ui.components.MessCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusBadge
+import com.example.ui.components.messDangerButtonColors
+import com.example.ui.components.messDangerOutlinedBorder
+import com.example.ui.components.messDangerOutlinedButtonColors
+import com.example.ui.components.messFilterChipBorder
+import com.example.ui.components.messFilterChipColors
 import com.example.ui.theme.DangerLight
 import com.example.ui.theme.EmeraldLight
 import com.example.ui.theme.InfoLight
 import com.example.ui.theme.SemanticDanger
 import com.example.ui.theme.SemanticInfo
 import com.example.ui.theme.SemanticSuccess
+import com.example.ui.theme.SurfaceSecondary
 import com.example.ui.viewmodel.AdminDashboardData
 import com.example.ui.viewmodel.AdminViewModel
 import com.example.ui.viewmodel.ContactAdminOption
@@ -579,6 +595,8 @@ fun AdminAbsenceScreen(
                                         selected = statusFilter == key,
                                         onClick = { statusFilter = key },
                                         label = { Text(label, maxLines = 1) },
+                                        colors = messFilterChipColors(),
+                                        border = messFilterChipBorder(enabled = true, selected = statusFilter == key),
                                         modifier = Modifier.testTag("absence_status_filter_$key")
                                     )
                                 }
@@ -625,7 +643,9 @@ fun AdminAbsenceScreen(
                             leadingIcon = {
                                 CustomerAvatar(name = c.fullName, imageUrl = c.profileImageUrl, size = 24.dp)
                             },
-                            label = { Text(c.fullName) }
+                            label = { Text(c.fullName) },
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = true, selected = activeCust.id == c.id)
                         )
                     }
                 }
@@ -711,8 +731,8 @@ private fun AbsenceDeductionSummaryCard(
     isBangla: Boolean
 ) {
     MessCard(
-        containerColor = EmeraldLight.copy(alpha = 0.35f),
-        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
+        containerColor = SurfaceSecondary,
+        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("admin_absences_summary_card")
@@ -875,7 +895,8 @@ private fun AdminAbsenceRequestCard(
                 OutlinedButton(
                     onClick = onReject,
                     enabled = !isBusy,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                    colors = messDangerOutlinedButtonColors(),
+                    border = messDangerOutlinedBorder(enabled = !isBusy),
                     modifier = Modifier.weight(1f)
                 ) { Text(tr("Reject", "বাতিল", isBangla)) }
                 Button(
@@ -933,8 +954,8 @@ fun AdminBillingScreen(
             )
             Spacer(modifier = Modifier.height(10.dp))
             MessCard(
-                containerColor = EmeraldLight.copy(alpha = 0.35f),
-                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
+                containerColor = SurfaceSecondary,
+                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1300,10 +1321,10 @@ fun AdminPaymentsScreen(
             } else {
                 items(periodPayments, key = { it.id }) { p ->
                     val isDeposit = !BillingCalculator.isFoodBillPayment(p)
-                    val linkedCustomer = data.customerById(p.customerId ?: p.userId)
+                    val linkedCustomer = data.customerById(p.customerId)
                     MessCard(
-                        containerColor = if (isDeposit) InfoLight.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surface,
-                        borderColor = if (isDeposit) SemanticInfo.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline
+                        containerColor = if (isDeposit) InfoLight else MaterialTheme.colorScheme.surface,
+                        borderColor = if (isDeposit) SemanticInfo.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1384,7 +1405,8 @@ fun AdminPaymentsScreen(
                                 OutlinedButton(
                                     onClick = { viewModel.verifyOrRejectPayment(p, false) },
                                     enabled = !isBusy,
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                                    colors = messDangerOutlinedButtonColors(),
+                                    border = messDangerOutlinedBorder(enabled = !isBusy),
                                     modifier = Modifier.weight(1f)
                                 ) { Text(tr("Reject", "বাতিল", isBangla)) }
                                 Button(
@@ -1540,7 +1562,9 @@ fun AdminEditPaymentDialog(
                             FilterChip(
                                 selected = paymentType == t,
                                 onClick = { paymentType = t },
-                                label = { Text(MessLabels.paymentType(t, isBangla)) }
+                                label = { Text(MessLabels.paymentType(t, isBangla)) },
+                                colors = messFilterChipColors(),
+                                border = messFilterChipBorder(enabled = true, selected = paymentType == t)
                             )
                         }
                     }
@@ -1553,7 +1577,9 @@ fun AdminEditPaymentDialog(
                             FilterChip(
                                 selected = paymentMethod == m,
                                 onClick = { paymentMethod = m },
-                                label = { Text(MessLabels.paymentMethod(m, isBangla)) }
+                                label = { Text(MessLabels.paymentMethod(m, isBangla)) },
+                                colors = messFilterChipColors(),
+                                border = messFilterChipBorder(enabled = true, selected = paymentMethod == m)
                             )
                         }
                     }
@@ -1585,7 +1611,9 @@ fun AdminEditPaymentDialog(
                             FilterChip(
                                 selected = status == s,
                                 onClick = { status = s },
-                                label = { Text(MessLabels.status(s, isBangla)) }
+                                label = { Text(MessLabels.status(s, isBangla)) },
+                                colors = messFilterChipColors(),
+                                border = messFilterChipBorder(enabled = true, selected = status == s)
                             )
                         }
                     }
@@ -1791,8 +1819,8 @@ fun AdminReportsScreen(
                 }
                 item {
                     MessCard(
-                        containerColor = InfoLight.copy(alpha = 0.45f),
-                        borderColor = SemanticInfo.copy(alpha = 0.35f)
+                        containerColor = InfoLight,
+                        borderColor = SemanticInfo.copy(alpha = 0.45f)
                     ) {
                         SectionHeader(title = tr("Security Deposits Summary (Separate)", "জামানত সারসংক্ষেপ (আলাদা)", isBangla))
                         Spacer(modifier = Modifier.height(8.dp))
@@ -1854,7 +1882,6 @@ fun AdminSettingsScreen(
     onCheckForUpdates: () -> Unit = {},
     onStartUpdate: () -> Unit = {},
     onCancelUpdateDownload: () -> Unit = {},
-    onSwitchToMemberPreview: () -> Unit,
     onSignOut: () -> Unit
 ) {
     var messName by remember { mutableStateOf(data.settings.messName) }
@@ -1865,33 +1892,24 @@ fun AdminSettingsScreen(
     val contactAdmins = remember(data.users, data.authorizedAdmins, data.customers, data.userAccount, data.isRootOwner, data.settings) {
         data.selectableContactAdmins()
     }
-    var selectedAdminUid by remember {
-        mutableStateOf(
-            data.settings.selectedContactAdminUid.ifBlank {
-                contactAdmins.firstOrNull()?.uid.orEmpty()
-            }
-        )
-    }
+    var showContactAdminDialog by remember { mutableStateOf(false) }
 
     var isDirty by remember { mutableStateOf(false) }
     var saveStatusMessage by remember { mutableStateOf<String?>(null) }
     var saveIsError by remember { mutableStateOf(false) }
 
     val settingsVersion = data.settings.updatedAt?.seconds ?: -1L
-    LaunchedEffect(settingsVersion, data.settings.messName, data.settings.selectedContactAdminUid) {
+    LaunchedEffect(settingsVersion, data.settings.messName) {
         if (!isDirty) {
             messName = data.settings.messName
             address = data.settings.address
             absenceMode = data.settings.absenceMode
             daysStr = data.settings.defaultDaysInMonth.toString()
-            selectedAdminUid = data.settings.selectedContactAdminUid.ifBlank {
-                contactAdmins.firstOrNull()?.uid.orEmpty()
-            }
         }
     }
 
-    val selectedContactOption: ContactAdminOption? = remember(selectedAdminUid, contactAdmins) {
-        contactAdmins.firstOrNull { it.uid == selectedAdminUid } ?: contactAdmins.firstOrNull()
+    val selectedContactOption: ContactAdminOption? = remember(data.settings.selectedContactAdminUid, contactAdmins) {
+        contactAdmins.firstOrNull { it.uid == data.settings.selectedContactAdminUid } ?: contactAdmins.firstOrNull()
     }
 
     LazyColumn(
@@ -1899,6 +1917,101 @@ fun AdminSettingsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        if (data.isRootOwner) {
+            item {
+                MessCard(
+                    modifier = Modifier.testTag("settings_contact_admin_card")
+                ) {
+                    Text(
+                        text = tr("Customer Dashboard Contact Admin", "গ্রাহক ড্যাশবোর্ডের যোগাযোগকারী অ্যাডমিন", isBangla),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = tr(
+                            "Select which admin or owner appears in the Customer Dashboard header.",
+                            "গ্রাহক ড্যাশবোর্ডে কোন অ্যাডমিন বা মালিকের নাম ও ফোন দেখাবে তা নির্বাচন করুন।",
+                            isBangla
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val displayContactName = data.settings.effectiveContactName().ifBlank {
+                        selectedContactOption?.name.orEmpty().ifBlank { tr("Not selected", "নির্বাচিত নয়", isBangla) }
+                    }
+                    val displayContactPhone = data.settings.effectiveContactPhone().ifBlank {
+                        selectedContactOption?.phone.orEmpty()
+                    }
+                    val displayContactRole = data.settings.effectiveContactRole().ifBlank {
+                        selectedContactOption?.roleLabel.orEmpty()
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Person,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = displayContactName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (displayContactRole.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (displayContactRole.equals("Owner", ignoreCase = true)) InfoLight else MaterialTheme.colorScheme.secondaryContainer
+                                    ) {
+                                        Text(
+                                            text = if (displayContactRole.equals("Owner", ignoreCase = true)) {
+                                                tr("Owner", "মালিক", isBangla)
+                                            } else {
+                                                tr("Admin", "অ্যাডমিন", isBangla)
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (displayContactRole.equals("Owner", ignoreCase = true)) SemanticInfo else MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (displayContactPhone.isNotBlank()) {
+                                Text(
+                                    text = displayContactPhone,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { showContactAdminDialog = true },
+                        enabled = !isBusy && contactAdmins.isNotEmpty(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_change_contact_admin_button")
+                    ) {
+                        Text(tr("Change Contact", "যোগাযোগ পরিবর্তন করুন", isBangla))
+                    }
+                }
+            }
+        }
+
         item {
             MessCard {
                 Text(tr("Mess Business Settings", "মেস সেটিংস", isBangla), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -1931,115 +2044,6 @@ fun AdminSettingsScreen(
                         .testTag("settings_mess_address_input")
                 )
                 Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = tr("Customer Dashboard Contact Admin", "গ্রাহক ড্যাশবোর্ডের যোগাযোগকারী অ্যাডমিন", isBangla),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = tr(
-                        "Choose which admin or owner appears in the Customer Dashboard header. Their phone comes from their staff profile.",
-                        "গ্রাহক ড্যাশবোর্ডে কোন অ্যাডমিন বা মালিকের নাম ও ফোন দেখাবে তা নির্বাচন করুন।",
-                        isBangla
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                if (contactAdmins.isEmpty()) {
-                    Text(
-                        text = tr("No admins found. Add your phone in My Profile below.", "কোনো অ্যাডমিন পাওয়া যায়নি। নিচে 'আমার প্রোফাইল'-এ ফোন যোগ করুন।", isBangla),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        contactAdmins.forEach { option ->
-                            val isSelected = selectedContactOption?.uid == option.uid
-                            Surface(
-                                onClick = {
-                                    selectedAdminUid = option.uid
-                                    isDirty = true
-                                    saveStatusMessage = null
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isSelected) EmeraldLight.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                                border = BorderStroke(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("settings_contact_admin_${option.uid}")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isSelected) Icons.Outlined.CheckCircle else Icons.Outlined.Person,
-                                        contentDescription = null,
-                                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Text(
-                                                text = option.name,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Surface(
-                                                shape = RoundedCornerShape(6.dp),
-                                                color = if (option.roleLabel.equals("Owner", ignoreCase = true)) {
-                                                    InfoLight
-                                                } else {
-                                                    MaterialTheme.colorScheme.secondaryContainer
-                                                }
-                                            ) {
-                                                Text(
-                                                    text = if (option.roleLabel.equals("Owner", ignoreCase = true)) {
-                                                        tr("Owner", "মালিক", isBangla)
-                                                    } else {
-                                                        tr("Admin", "অ্যাডমিন", isBangla)
-                                                    },
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = if (option.roleLabel.equals("Owner", ignoreCase = true)) SemanticInfo else MaterialTheme.colorScheme.onSecondaryContainer,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        }
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Phone,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(13.dp),
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Text(
-                                                text = option.phone.ifBlank { tr("No phone set in profile", "প্রোফাইলে ফোন নম্বর নেই", isBangla) },
-                                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(12.dp))
                 Text(tr("Absence Calculation Mode", "অনুপস্থিতি হিসাবের ধরন", isBangla), style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
@@ -2049,7 +2053,9 @@ fun AdminSettingsScreen(
                             isDirty = true
                             saveStatusMessage = null
                         },
-                        label = { Text(tr("Full-Day", "পূর্ণ দিন", isBangla)) }
+                        label = { Text(tr("Full-Day", "পূর্ণ দিন", isBangla)) },
+                        colors = messFilterChipColors(),
+                        border = messFilterChipBorder(enabled = true, selected = absenceMode == "full_day")
                     )
                     FilterChip(
                         selected = absenceMode == "meal_wise",
@@ -2058,7 +2064,9 @@ fun AdminSettingsScreen(
                             isDirty = true
                             saveStatusMessage = null
                         },
-                        label = { Text(tr("Meal-Wise", "বেলা অনুযায়ী", isBangla)) }
+                        label = { Text(tr("Meal-Wise", "বেলা অনুযায়ী", isBangla)) },
+                        colors = messFilterChipColors(),
+                        border = messFilterChipBorder(enabled = true, selected = absenceMode == "meal_wise")
                     )
                 }
                 OutlinedTextField(
@@ -2108,21 +2116,17 @@ fun AdminSettingsScreen(
                 Spacer(modifier = Modifier.height(12.dp))
                 Button(
                     onClick = {
-                        val chosen = selectedContactOption
-                        val resolvedPhone = chosen?.phone?.takeIf { it.isNotBlank() } ?: data.settings.phone
-                        val resolvedName = chosen?.name?.takeIf { it.isNotBlank() } ?: data.settings.contactOwnerName
-                        val resolvedRole = chosen?.roleLabel?.ifBlank { "Admin" } ?: data.settings.effectiveContactRole()
                         viewModel.updateSettings(
                             messName = messName,
                             address = address,
-                            phone = resolvedPhone,
+                            phone = data.settings.phone,
                             absenceMode = absenceMode,
                             defaultDaysInMonth = (daysStr.toLongOrNull() ?: 30L).coerceIn(28L, 31L),
-                            contactOwnerName = resolvedName,
-                            selectedContactAdminUid = chosen?.uid.orEmpty(),
-                            selectedContactAdminName = resolvedName,
-                            selectedContactAdminRole = resolvedRole,
-                            selectedContactAdminPhone = resolvedPhone
+                            contactOwnerName = data.settings.contactOwnerName,
+                            selectedContactAdminUid = data.settings.selectedContactAdminUid,
+                            selectedContactAdminName = data.settings.selectedContactAdminName,
+                            selectedContactAdminRole = data.settings.selectedContactAdminRole,
+                            selectedContactAdminPhone = data.settings.selectedContactAdminPhone
                         ) { result ->
                             result.onSuccess { summary ->
                                 isDirty = false
@@ -2149,8 +2153,20 @@ fun AdminSettingsScreen(
                 Text(tr("Language / ভাষা", "ভাষা / Language", isBangla), style = MaterialTheme.typography.titleMedium)
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilterChip(selected = !isBangla, onClick = { viewModel.toggleLanguage(false) }, label = { Text("English") })
-                    FilterChip(selected = isBangla, onClick = { viewModel.toggleLanguage(true) }, label = { Text("বাংলা") })
+                    FilterChip(
+                        selected = !isBangla,
+                        onClick = { viewModel.toggleLanguage(false) },
+                        label = { Text("English") },
+                        colors = messFilterChipColors(),
+                        border = messFilterChipBorder(enabled = true, selected = !isBangla)
+                    )
+                    FilterChip(
+                        selected = isBangla,
+                        onClick = { viewModel.toggleLanguage(true) },
+                        label = { Text("বাংলা") },
+                        colors = messFilterChipColors(),
+                        border = messFilterChipBorder(enabled = true, selected = isBangla)
+                    )
                 }
             }
         }
@@ -2168,10 +2184,16 @@ fun AdminSettingsScreen(
         }
 
         item {
+            val isUploadingStaffPhoto by viewModel.isUploadingStaffPhoto.collectAsStateWithLifecycle()
+            val ctx = LocalContext.current
             StaffProfileSettingsCard(
                 data = data,
                 isBangla = isBangla,
                 isBusy = isBusy,
+                isUploadingPhoto = isUploadingStaffPhoto,
+                onUploadPhoto = { uri ->
+                    viewModel.updateOwnStaffProfilePhoto(ctx, uri)
+                },
                 onSave = { displayName, personalPhone ->
                     viewModel.updateOwnStaffProfile(displayName, personalPhone)
                 }
@@ -2179,6 +2201,17 @@ fun AdminSettingsScreen(
         }
 
         if (data.isRootOwner) {
+            item {
+                AdminRegistrationPinSettingsCard(
+                    pinConfig = data.adminRegistrationPinConfig,
+                    isRootOwner = data.isRootOwner,
+                    isBangla = isBangla,
+                    isBusy = isBusy,
+                    onSavePin = { pin, onDone ->
+                        viewModel.saveAdminRegistrationPin(pin, onDone)
+                    }
+                )
+            }
             item {
                 PaymentAccountsSettingsCard(
                     initialConfig = data.paymentAccounts,
@@ -2202,32 +2235,117 @@ fun AdminSettingsScreen(
 
         item {
             OutlinedButton(
-                onClick = { viewModel.seedDefaults() },
-                enabled = !isBusy,
-                modifier = Modifier.fillMaxWidth().height(46.dp)
-            ) {
-                Text(tr("Seed Default Packages & Menus", "ডিফল্ট প্যাকেজ ও মেনু লোড করুন", isBangla))
-            }
-        }
-
-        item {
-            OutlinedButton(
-                onClick = onSwitchToMemberPreview,
-                modifier = Modifier.fillMaxWidth().height(46.dp)
-            ) {
-                Text(tr("Preview Customer Portal", "সদস্য পোর্টাল প্রিভিউ দেখুন", isBangla))
-            }
-        }
-
-        item {
-            OutlinedButton(
                 onClick = onSignOut,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                colors = messDangerOutlinedButtonColors(),
+                border = messDangerOutlinedBorder(enabled = true),
                 modifier = Modifier.fillMaxWidth().height(48.dp)
             ) {
                 Text(tr("Sign Out", "সাইন আউট", isBangla))
             }
         }
+    }
+
+    if (data.isRootOwner && showContactAdminDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) showContactAdminDialog = false },
+            title = {
+                Text(tr("Select Dashboard Contact", "ড্যাশবোর্ডের যোগাযোগ নির্বাচন করুন", isBangla))
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    contactAdmins.forEach { option ->
+                        val isSelected = data.settings.selectedContactAdminUid == option.uid ||
+                            (data.settings.selectedContactAdminUid.isBlank() && selectedContactOption?.uid == option.uid)
+                        Surface(
+                            onClick = {
+                                viewModel.updateContactAdminSetting(option, data.isRootOwner) {
+                                    showContactAdminDialog = false
+                                }
+                            },
+                            enabled = !isBusy,
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) EmeraldLight else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_contact_admin_${option.uid}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isSelected) Icons.Outlined.CheckCircle else Icons.Outlined.Person,
+                                    contentDescription = null,
+                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = option.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = if (option.roleLabel.equals("Owner", ignoreCase = true)) InfoLight else MaterialTheme.colorScheme.secondaryContainer
+                                        ) {
+                                            Text(
+                                                text = if (option.roleLabel.equals("Owner", ignoreCase = true)) {
+                                                    tr("Owner", "মালিক", isBangla)
+                                                } else {
+                                                    tr("Admin", "অ্যাডমিন", isBangla)
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (option.roleLabel.equals("Owner", ignoreCase = true)) SemanticInfo else MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Phone,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(13.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = option.phone.ifBlank { tr("No phone set in profile", "প্রোফাইলে ফোন নম্বর নেই", isBangla) },
+                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showContactAdminDialog = false },
+                    enabled = !isBusy
+                ) {
+                    Text(tr("Close", "বন্ধ করুন", isBangla))
+                }
+            }
+        )
     }
 }
 
@@ -2236,11 +2354,21 @@ fun StaffProfileSettingsCard(
     data: AdminDashboardData,
     isBangla: Boolean,
     isBusy: Boolean,
+    isUploadingPhoto: Boolean = false,
+    onUploadPhoto: ((android.net.Uri) -> Unit)? = null,
     onSave: (fullName: String, personalPhone: String) -> Unit
 ) {
     var displayName by remember(data.currentAdminName) { mutableStateOf(data.currentAdminName) }
     var personalPhone by remember(data.currentAdminPhone) { mutableStateOf(data.currentAdminPhone) }
     var formError by remember { mutableStateOf<String?>(null) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null && onUploadPhoto != null) {
+            onUploadPhoto(uri)
+        }
+    }
 
     MessCard(modifier = Modifier.testTag("staff_profile_settings_card")) {
         Text(
@@ -2258,6 +2386,56 @@ fun StaffProfileSettingsCard(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        if (onUploadPhoto != null) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CustomerAvatar(
+                    name = data.currentAdminName.ifBlank { "Admin" },
+                    imageUrl = data.currentAdminPhotoUrl,
+                    size = 64.dp,
+                    modifier = Modifier.testTag("staff_profile_avatar")
+                )
+                OutlinedButton(
+                    onClick = {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    enabled = !isBusy && !isUploadingPhoto,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("staff_profile_upload_photo_button")
+                ) {
+                    if (isUploadingPhoto) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(tr("Uploading...", "আপলোড হচ্ছে...", isBangla))
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.PhotoCamera,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            if (data.currentAdminPhotoUrl.isNullOrBlank()) {
+                                tr("Upload Photo", "ছবি আপলোড", isBangla)
+                            } else {
+                                tr("Change Photo", "ছবি পরিবর্তন", isBangla)
+                            }
+                        )
+                    }
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(10.dp))
         OutlinedTextField(
             value = displayName,
@@ -2307,6 +2485,136 @@ fun StaffProfileSettingsCard(
             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("staff_profile_save_button")
         ) {
             Text(tr("Save My Profile", "প্রোফাইল সংরক্ষণ করুন", isBangla))
+        }
+    }
+}
+
+@Composable
+fun AdminRegistrationPinSettingsCard(
+    pinConfig: AdminRegistrationPinConfig,
+    isRootOwner: Boolean,
+    isBangla: Boolean,
+    isBusy: Boolean,
+    onSavePin: (String, () -> Unit) -> Unit
+) {
+    if (!isRootOwner) return
+    var pinInput by remember { mutableStateOf("") }
+    var showPin by remember { mutableStateOf(false) }
+    var formError by remember { mutableStateOf<String?>(null) }
+    var savedBanner by remember { mutableStateOf(false) }
+
+    MessCard(modifier = Modifier.testTag("admin_registration_pin_settings_card")) {
+        Text(
+            text = tr("Admin Registration PIN (Owner Only)", "অ্যাডমিন রেজিস্ট্রেশন পিন (শুধুমাত্র মালিক)", isBangla),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = tr(
+                "Share this numeric PIN only with trusted people registering as Admin. It is stored securely as a hash.",
+                "শুধুমাত্র বিশ্বস্ত ব্যক্তিদের এই পিন নম্বর দিন। এটি নিরাপদ হ্যাশ আকারে সংরক্ষিত থাকে।",
+                isBangla
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = if (pinConfig.isConfigured()) EmeraldLight else DangerLight
+        ) {
+            Text(
+                text = if (pinConfig.isConfigured()) {
+                    tr("PIN Active (${pinConfig.pinLength} digits)", "পিন সক্রিয় (${pinConfig.pinLength} সংখ্যা)", isBangla)
+                } else {
+                    tr("PIN Not Configured", "পিন সেট করা হয়নি", isBangla)
+                },
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (pinConfig.isConfigured()) SemanticSuccess else SemanticDanger,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedTextField(
+            value = pinInput,
+            onValueChange = { input ->
+                pinInput = input.filter { it.isDigit() }.take(AdminRegistrationPinConfig.MAX_PIN_LENGTH)
+                formError = null
+                savedBanner = false
+            },
+            enabled = !isBusy,
+            label = {
+                Text(
+                    if (pinConfig.isConfigured()) {
+                        tr("New Admin PIN (4-12 digits)", "নতুন অ্যাডমিন পিন (৪-১২ সংখ্যা)", isBangla)
+                    } else {
+                        tr("Set Admin PIN (4-12 digits)", "অ্যাডমিন পিন সেট করুন (৪-১২ সংখ্যা)", isBangla)
+                    }
+                )
+            },
+            leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+            trailingIcon = {
+                IconButton(
+                    onClick = { showPin = !showPin },
+                    modifier = Modifier.testTag("owner_admin_pin_visibility_toggle")
+                ) {
+                    Icon(
+                        imageVector = if (showPin) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        contentDescription = if (showPin) tr("Hide PIN", "পিন লুকান", isBangla) else tr("Show PIN", "পিন দেখান", isBangla)
+                    )
+                }
+            },
+            visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("owner_admin_pin_input")
+        )
+        if (formError != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = formError.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("owner_admin_pin_error")
+            )
+        } else if (savedBanner) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = tr("Admin Registration PIN saved securely.", "অ্যাডমিন রেজিস্ট্রেশন পিন নিরাপদে সংরক্ষিত হয়েছে।", isBangla),
+                style = MaterialTheme.typography.bodySmall,
+                color = SemanticSuccess,
+                modifier = Modifier.testTag("owner_admin_pin_saved_text")
+            )
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+        Button(
+            onClick = {
+                val clean = pinInput.trim()
+                if (!AdminRegistrationPinConfig.isValidPinFormat(clean)) {
+                    formError = tr(
+                        "PIN must be between 4 and 12 digits.",
+                        "পিন অবশ্যই ৪ থেকে ১২ সংখ্যার মধ্যে হতে হবে।",
+                        isBangla
+                    )
+                } else {
+                    formError = null
+                    onSavePin(clean) {
+                        pinInput = ""
+                        savedBanner = true
+                    }
+                }
+            },
+            enabled = !isBusy && pinInput.isNotBlank(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("save_admin_pin_button")
+        ) {
+            Text(tr("Save Admin PIN", "অ্যাডমিন পিন সংরক্ষণ করুন", isBangla))
         }
     }
 }
@@ -2465,8 +2773,106 @@ private fun AuthorizedAdminsSettingsCard(
 ) {
     if (!data.isRootOwner) return
     var showAddDialog by remember { mutableStateOf(false) }
+    var rejectingRequest by remember { mutableStateOf<AdminRegistrationRequest?>(null) }
+    var rejectionNote by remember { mutableStateOf("") }
 
     MessCard(modifier = Modifier.testTag("authorized_admins_settings_card")) {
+        if (data.pendingAdminRequests.isNotEmpty()) {
+            Text(
+                text = tr(
+                    "Pending Admin Approval Requests (${data.pendingAdminRequests.size})",
+                    "অপেক্ষমাণ অ্যাডমিন অনুমোদনের আবেদন (${data.pendingAdminRequests.size})",
+                    isBangla
+                ),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                data.pendingAdminRequests.forEach { req ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = InfoLight,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        border = BorderStroke(1.dp, SemanticInfo.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pending_admin_request_card_${req.userId}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CustomerAvatar(
+                                    name = req.fullName.ifBlank { "Admin" },
+                                    imageUrl = req.profileImageUrl,
+                                    size = 44.dp
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = req.fullName.ifBlank { tr("Applicant", "আবেদনকারী", isBangla) },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    val contact = listOfNotNull(
+                                        req.email?.takeIf { it.isNotBlank() },
+                                        req.phone?.takeIf { it.isNotBlank() }
+                                    ).joinToString(" • ")
+                                    if (contact.isNotBlank()) {
+                                        Text(
+                                            text = contact,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        viewModel.reviewAdminRegistrationRequest(req, approve = true)
+                                    },
+                                    enabled = !isBusy,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("approve_admin_request_${req.userId}")
+                                ) {
+                                    Text(tr("Approve", "অনুমোদন", isBangla))
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        rejectionNote = ""
+                                        rejectingRequest = req
+                                    },
+                                    enabled = !isBusy,
+                                    colors = messDangerOutlinedButtonColors(),
+                                    border = messDangerOutlinedBorder(enabled = !isBusy),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("reject_admin_request_${req.userId}")
+                                ) {
+                                    Text(tr("Reject", "প্রত্যাখ্যান", isBangla))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -2541,6 +2947,63 @@ private fun AuthorizedAdminsSettingsCard(
             onGrantAccess = { uid, label, email ->
                 viewModel.grantAdminAccess(uid, label, email) {
                     showAddDialog = false
+                }
+            }
+        )
+    }
+
+    val targetReject = rejectingRequest
+    if (targetReject != null) {
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) rejectingRequest = null },
+            title = { Text(tr("Reject Admin Request", "অ্যাডমিন আবেদন প্রত্যাখ্যান", isBangla)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = tr(
+                            "Reject request from ${targetReject.fullName}?",
+                            "${targetReject.fullName}-এর আবেদন প্রত্যাখ্যান করবেন?",
+                            isBangla
+                        ),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    OutlinedTextField(
+                        value = rejectionNote,
+                        onValueChange = { rejectionNote = it.take(300) },
+                        label = { Text(tr("Reason (Optional)", "কারণ (ঐচ্ছিক)", isBangla)) },
+                        singleLine = false,
+                        maxLines = 3,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_request_rejection_reason_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.reviewAdminRegistrationRequest(
+                            request = targetReject,
+                            approve = false,
+                            rejectionReason = rejectionNote
+                        ) {
+                            rejectingRequest = null
+                            rejectionNote = ""
+                        }
+                    },
+                    enabled = !isBusy,
+                    colors = messDangerButtonColors(),
+                    modifier = Modifier.testTag("confirm_reject_admin_request_button")
+                ) {
+                    Text(tr("Reject", "প্রত্যাখ্যান", isBangla))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { rejectingRequest = null },
+                    enabled = !isBusy
+                ) {
+                    Text(tr("Cancel", "বাতিল", isBangla))
                 }
             }
         )
@@ -2741,7 +3204,7 @@ fun GrantAdminAccessDialog(
                         items(ineligibleMatches, key = { it.first.id }) { (cust, ineligible) ->
                             MessCard(
                                 onClick = null,
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                                 borderColor = MaterialTheme.colorScheme.outlineVariant,
                                 modifier = Modifier.testTag("ineligible_admin_candidate_${cust.id}")
                             ) {

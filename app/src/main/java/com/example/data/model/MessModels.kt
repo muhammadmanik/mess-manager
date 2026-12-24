@@ -61,6 +61,8 @@ data class UserAccount(
     val fullName: String = "",
     val email: String? = null,
     val phone: String? = null,
+    val profileImageUrl: String? = null,
+    val profileImagePublicId: String? = null,
     val role: String = "customer",
     val language: String = "en",
     val status: String = "pending",
@@ -72,6 +74,8 @@ data class UserAccount(
         "fullName" to fullName,
         "email" to email,
         "phone" to phone,
+        "profileImageUrl" to profileImageUrl,
+        "profileImagePublicId" to profileImagePublicId,
         "role" to role,
         "language" to language,
         "status" to status,
@@ -301,6 +305,7 @@ data class CustomerProfile(
     val rejectedByPhone: String? = null,
     val rejectedAt: Timestamp? = null,
     val rejectionMessage: String? = null,
+    val reactivatedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -365,7 +370,7 @@ data class CustomerProfile(
         val depositAmount = maxOf(
             effectiveSecurityDepositPoisha(),
             securityDeposit?.originalAmountPoisha ?: 0L,
-            if (hasValidPendingPayment) pendingDepositPayment?.amountPoisha ?: 0L else 0L
+            if (hasValidPendingPayment) pendingDepositPayment.amountPoisha else 0L
         )
 
         // 1. Explicit pending marker on any authoritative source (handles stale opposite-doc mismatches)
@@ -384,23 +389,10 @@ data class CustomerProfile(
     }
 
     /**
-     * Returns explicit BillingType if set, or MONTHLY_PACKAGE for legacy customers who already
-     * have a package / completed onboarding / post-pending status. Returns null only for
-     * newly registered customers who have not completed initial Billing Type selection yet.
+     * Returns the explicit BillingType if set, or null for customers who have not completed
+     * initial Billing Type selection yet.
      */
-    fun effectiveBillingTypeOrNull(): BillingType? {
-        BillingType.fromRaw(billingType)?.let { return it }
-        val norm = normalizedStatus()
-        val isLegacyMember = packageId.isNotBlank() ||
-            initialAdvanceCompleted == true ||
-            norm in setOf(
-                CustomerStatus.ACTIVE.key,
-                CustomerStatus.INACTIVE.key,
-                CustomerStatus.CLOSED.key,
-                CustomerStatus.REJECTED.key
-            )
-        return if (isLegacyMember) BillingType.MONTHLY_PACKAGE else null
-    }
+    fun effectiveBillingTypeOrNull(): BillingType? = BillingType.fromRaw(billingType)
 
     fun effectiveBillingType(): BillingType = effectiveBillingTypeOrNull() ?: BillingType.MONTHLY_PACKAGE
 
@@ -817,6 +809,9 @@ data class NameChangeRequest(
     val customerId: String = "",
     val currentName: String = "",
     val requestedName: String = "",
+    val currentPhone: String? = null,
+    val requestedPhone: String? = null,
+    val requestType: String? = null, // "name" | "phone" | "both"
     val reason: String? = null,
     val status: String = "pending", // "pending" | "approved" | "rejected"
     val reviewedBy: String? = null,
@@ -824,11 +819,29 @@ data class NameChangeRequest(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    fun hasNameChange(): Boolean =
+        requestedName.trim().isNotEmpty() && !requestedName.trim().equals(currentName.trim(), ignoreCase = false)
+
+    fun hasPhoneChange(): Boolean {
+        val req = requestedPhone?.trim().orEmpty()
+        val cur = currentPhone?.trim().orEmpty()
+        return req.isNotEmpty() && req != cur
+    }
+
+    fun effectiveRequestType(): String = when {
+        hasNameChange() && hasPhoneChange() -> "both"
+        hasPhoneChange() -> "phone"
+        else -> "name"
+    }
+
     fun toCreateMap(): Map<String, Any> = mapOf(
         "userId" to userId,
         "customerId" to customerId,
         "currentName" to currentName.trim().take(100),
         "requestedName" to requestedName.trim().take(100),
+        "currentPhone" to currentPhone?.trim()?.take(30)?.takeIf { it.isNotEmpty() },
+        "requestedPhone" to requestedPhone?.trim()?.take(30)?.takeIf { it.isNotEmpty() },
+        "requestType" to (requestType?.trim()?.takeIf { it.isNotEmpty() } ?: effectiveRequestType()),
         "reason" to reason?.trim()?.take(250)?.takeIf { it.isNotEmpty() },
         "status" to status,
         "reviewedBy" to reviewedBy,
@@ -1088,3 +1101,89 @@ data class PaymentAccountsConfig(
         "updatedAt" to FieldValue.serverTimestamp()
     )
 }
+
+@Keep
+@IgnoreExtraProperties
+data class AdminRegistrationPinConfig(
+    @DocumentId val id: String = "admin_registration",
+    val pinHash: String = "",
+    val pinLength: Int = 0,
+    val updatedBy: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun isConfigured(): Boolean = pinHash.length == 64 && pinLength in MIN_PIN_LENGTH..MAX_PIN_LENGTH
+
+    fun toCreateMap(actorUid: String): Map<String, Any> = mapOf(
+        "pinHash" to pinHash,
+        "pinLength" to pinLength,
+        "updatedBy" to actorUid,
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+
+    companion object {
+        const val MIN_PIN_LENGTH = 4
+        const val MAX_PIN_LENGTH = 12
+        private const val PIN_HASH_SALT = "messmanager_admin_pin_v1:"
+
+        fun isValidPinFormat(rawPin: String): Boolean {
+            val clean = rawPin.trim()
+            return clean.length in MIN_PIN_LENGTH..MAX_PIN_LENGTH && clean.all { it.isDigit() }
+        }
+
+        fun hashPin(rawPin: String): String {
+            val clean = rawPin.trim()
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            val bytes = digest.digest((PIN_HASH_SALT + clean).toByteArray(Charsets.UTF_8))
+            return bytes.joinToString("") { "%02x".format(it) }
+        }
+
+        fun matchesPin(rawPin: String, storedHash: String): Boolean {
+            val clean = rawPin.trim()
+            if (clean.isEmpty() || storedHash.length != 64) return false
+            val candidateHash = hashPin(clean).toByteArray(Charsets.UTF_8)
+            val expectedHash = storedHash.lowercase().toByteArray(Charsets.UTF_8)
+            return java.security.MessageDigest.isEqual(candidateHash, expectedHash)
+        }
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AdminRegistrationRequest(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val fullName: String = "",
+    val email: String? = null,
+    val phone: String? = null,
+    val profileImageUrl: String? = null,
+    val profileImagePublicId: String? = null,
+    val status: String = STATUS_PENDING,
+    val reviewedBy: String? = null,
+    val rejectionReason: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    @ServerTimestamp val reviewedAt: Timestamp? = null
+) {
+    fun isPending(): Boolean = status.equals(STATUS_PENDING, ignoreCase = true)
+    fun isApproved(): Boolean = status.equals(STATUS_APPROVED, ignoreCase = true)
+    fun isRejected(): Boolean = status.equals(STATUS_REJECTED, ignoreCase = true)
+
+    fun toCreateMap(): Map<String, Any> = mapOf(
+        "userId" to userId,
+        "fullName" to fullName.trim().take(100),
+        "email" to email?.trim()?.takeIf { it.isNotEmpty() }?.take(150),
+        "phone" to phone?.trim()?.takeIf { it.isNotEmpty() }?.take(30),
+        "profileImageUrl" to profileImageUrl?.trim()?.takeIf { it.isNotEmpty() }?.take(1024),
+        "profileImagePublicId" to profileImagePublicId?.trim()?.takeIf { it.isNotEmpty() }?.take(256),
+        "status" to STATUS_PENDING,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    ).filterValues { it != null }.mapValues { it.value!! }
+
+    companion object {
+        const val STATUS_PENDING = "pending"
+        const val STATUS_APPROVED = "approved"
+        const val STATUS_REJECTED = "rejected"
+    }
+}
+

@@ -12,17 +12,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -41,7 +36,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.FilterChipDefaults
 import com.example.data.model.CustomerProfile
 import com.example.data.model.ExtraFoodDraftItem
 import com.example.data.model.ExtraFoodEntry
@@ -55,6 +49,9 @@ import com.example.ui.components.RecentCustomItemSearchField
 import com.example.ui.components.RecentCustomItemsEmptyState
 import com.example.ui.components.SelectedDraftItemsCard
 import com.example.ui.components.StatusBadge
+import com.example.ui.components.messDangerButtonColors
+import com.example.ui.components.messFilterChipBorder
+import com.example.ui.components.messFilterChipColors
 import com.example.ui.theme.EmeraldLight
 import com.example.ui.theme.InfoLight
 import com.example.ui.theme.SecondaryCyan
@@ -192,6 +189,8 @@ fun AdminManualExtraFoodDialog(
                                     CustomerAvatar(name = cust.fullName, imageUrl = cust.profileImageUrl, size = 24.dp)
                                 },
                                 label = { Text(cust.fullName) },
+                                colors = messFilterChipColors(),
+                                border = messFilterChipBorder(enabled = true, selected = selectedCustomer?.id == cust.id),
                                 modifier = Modifier.testTag("manual_extra_customer_${cust.id}")
                             )
                         }
@@ -223,14 +222,14 @@ fun AdminManualExtraFoodDialog(
                         selected = entryMode == "recent",
                         onClick = { entryMode = "recent" },
                         label = { Text(tr("Recently Added", "সম্প্রতি যোগ করা", isBangla)) },
-                        colors = FilterChipDefaults.filterChipColors(
+                        colors = messFilterChipColors(
                             selectedContainerColor = InfoLight,
-                            selectedLabelColor = SecondaryCyan
+                            selectedContentColor = SecondaryCyan
                         ),
-                        border = FilterChipDefaults.filterChipBorder(
+                        border = messFilterChipBorder(
                             enabled = true,
                             selected = entryMode == "recent",
-                            selectedBorderColor = SecondaryCyan.copy(alpha = 0.65f)
+                            selectedBorderColor = SecondaryCyan
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -240,14 +239,14 @@ fun AdminManualExtraFoodDialog(
                         selected = entryMode == "custom",
                         onClick = { entryMode = "custom" },
                         label = { Text(tr("Custom Item", "কাস্টম আইটেম", isBangla)) },
-                        colors = FilterChipDefaults.filterChipColors(
+                        colors = messFilterChipColors(
                             selectedContainerColor = InfoLight,
-                            selectedLabelColor = SecondaryCyan
+                            selectedContentColor = SecondaryCyan
                         ),
-                        border = FilterChipDefaults.filterChipBorder(
+                        border = messFilterChipBorder(
                             enabled = true,
                             selected = entryMode == "custom",
-                            selectedBorderColor = SecondaryCyan.copy(alpha = 0.65f)
+                            selectedBorderColor = SecondaryCyan
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -428,6 +427,8 @@ fun AdminManualExtraFoodDialog(
                             selected = mealType == mt,
                             onClick = { mealType = mt },
                             label = { Text(MessLabels.mealType(mt, isBangla)) },
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = true, selected = mealType == mt),
                             modifier = Modifier.testTag("manual_extra_meal_$mt")
                         )
                     }
@@ -617,7 +618,9 @@ fun AdminEditExtraEntryDialog(
                         FilterChip(
                             selected = mealType == mt,
                             onClick = { mealType = mt },
-                            label = { Text(MessLabels.mealType(mt, isBangla)) }
+                            label = { Text(MessLabels.mealType(mt, isBangla)) },
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = true, selected = mealType == mt)
                         )
                     }
                 }
@@ -719,7 +722,7 @@ fun AdminEditExtraEntryDialog(
                         showDeleteConfirm = false
                         onDelete()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = SemanticDanger),
+                    colors = messDangerButtonColors(),
                     modifier = Modifier.testTag("confirm_delete_extra_dialog_button")
                 ) {
                     Text(tr("Delete", "মুছুন", isBangla))

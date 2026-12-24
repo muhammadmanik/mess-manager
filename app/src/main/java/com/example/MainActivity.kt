@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -36,9 +37,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.model.AdminRegistrationRequest
 import com.example.data.repository.AdminOperationsRepository
 import com.example.data.repository.MessRepository
 import com.example.ui.admin.AdminPortal
+import com.example.ui.auth.AdminPendingApprovalScreen
+import com.example.ui.auth.AdminProfileSetupScreen
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.signOutUser
 import com.example.ui.customer.CustomerPortal
@@ -47,13 +51,17 @@ import com.example.ui.update.AppUpdateDialogHost
 import com.example.ui.viewmodel.AdminViewModel
 import com.example.ui.viewmodel.CustomerViewModel
 import com.example.update.AppUpdateManager
+import com.example.util.PhoneUtils
+import com.example.util.ProfileImageHelper
 import com.example.util.tr
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
@@ -66,10 +74,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             var isBangla by remember { mutableStateOf(false) }
             MessManagerTheme(isBangla = isBangla) {
-                MessManagerApp(
-                    isBangla = isBangla,
-                    onBanglaChange = { isBangla = it }
-                )
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                    contentColor = MaterialTheme.colorScheme.onBackground
+                ) {
+                    MessManagerApp(
+                        isBangla = isBangla,
+                        onBanglaChange = { isBangla = it }
+                    )
+                }
             }
         }
     }
@@ -182,7 +196,8 @@ fun MessManagerApp(
                 adminLoginRequested = true
                 authExternalError = null
                 currentUser = auth.currentUser
-            }
+            },
+            db = db
         )
     } else {
         key(user.uid) {
@@ -235,6 +250,11 @@ private fun AuthenticatedSessionRoot(
     var isRootOwner by remember(user.uid) { mutableStateOf(false) }
     var bootstrapError by remember(user.uid) { mutableStateOf<String?>(null) }
     var previewMemberMode by remember(user.uid) { mutableStateOf(false) }
+    var ownAdminRequest by remember(user.uid) { mutableStateOf<AdminRegistrationRequest?>(null) }
+    var showAdminProfileSetup by remember(user.uid) { mutableStateOf(false) }
+    var isSubmittingAdminReq by remember(user.uid) { mutableStateOf(false) }
+    var adminReqUploadProgress by remember(user.uid) { mutableStateOf<Float?>(null) }
+    var adminReqError by remember(user.uid) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(user.uid) {
         isResolvingRole = true
@@ -267,6 +287,25 @@ private fun AuthenticatedSessionRoot(
         }.onFailure { err ->
             bootstrapError = err.localizedMessage ?: "Failed to initialize account"
             isResolvingRole = false
+        }
+    }
+
+    // Real-time admin privilege & approval request listeners so approved admins route automatically
+    LaunchedEffect(user.uid, isResolvingRole) {
+        if (isResolvingRole) return@LaunchedEffect
+        launch {
+            messRepo.observeIsAdminRealtime(user).collect { adminNow ->
+                isAdmin = adminNow
+                if (adminNow) {
+                    isRootOwner = messRepo.isBootstrappedAdmin(user)
+                    showAdminProfileSetup = false
+                }
+            }
+        }
+        launch {
+            messRepo.observeOwnAdminRequest(user.uid).collect { req ->
+                ownAdminRequest = req
+            }
         }
     }
 
@@ -324,8 +363,79 @@ private fun AuthenticatedSessionRoot(
                 viewModel = adminViewModel,
                 initialIsBangla = isBangla,
                 appUpdateManager = appUpdateManager,
-                onSwitchToMemberPreview = { previewMemberMode = true },
                 onBanglaChange = onBanglaChange,
+                onSignOut = handleSignOut
+            )
+        }
+        ownAdminRequest != null &&
+            (ownAdminRequest!!.isPending() || (ownAdminRequest!!.isRejected() && !showAdminProfileSetup)) -> {
+            val activeReq = ownAdminRequest!!
+            AdminPendingApprovalScreen(
+                request = activeReq,
+                isBangla = isBangla,
+                onResubmit = if (activeReq.isRejected()) {
+                    {
+                        adminReqError = null
+                        showAdminProfileSetup = true
+                    }
+                } else null,
+                onSignOut = handleSignOut
+            )
+        }
+        showAdminProfileSetup -> {
+            val initialName = ownAdminRequest?.fullName?.takeIf { it.isNotBlank() }
+                ?: pendingFullName?.takeIf { it.isNotBlank() }
+                ?: user.displayName.orEmpty()
+            val initialPhone = ownAdminRequest?.phone?.takeIf { it.isNotBlank() }
+                ?: pendingPhone?.takeIf { it.isNotBlank() }
+                ?: PhoneUtils.extractPhoneFromInternalEmail(user.email)
+                ?: user.phoneNumber
+            AdminProfileSetupScreen(
+                initialFullName = initialName,
+                email = user.email,
+                initialPhone = initialPhone,
+                isBangla = isBangla,
+                isSubmitting = isSubmittingAdminReq,
+                uploadProgress = adminReqUploadProgress,
+                errorMessage = adminReqError,
+                onClearError = { adminReqError = null },
+                onSubmit = { fullName, phone, photoUri ->
+                    if (isSubmittingAdminReq) return@AdminProfileSetupScreen
+                    scope.launch {
+                        isSubmittingAdminReq = true
+                        adminReqError = null
+                        adminReqUploadProgress = if (photoUri != null) 0f else null
+                        val res = try {
+                            val photoBytes = photoUri?.let {
+                                ProfileImageHelper.compressProfileImage(context.applicationContext, it)
+                            }
+                            messRepo.submitAdminRegistrationRequest(
+                                fullName = fullName,
+                                phone = phone,
+                                email = user.email,
+                                profileImageBytes = photoBytes,
+                                onProgress = { progress -> adminReqUploadProgress = progress }
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Result.failure(e)
+                        }
+                        adminReqUploadProgress = null
+                        isSubmittingAdminReq = false
+                        res.onSuccess {
+                            showAdminProfileSetup = false
+                        }.onFailure { err ->
+                            adminReqError = err.localizedMessage?.takeIf { it.isNotBlank() }
+                                ?: tr(
+                                    "Could not submit request. Please try again.",
+                                    "আবেদন জমা দেওয়া যায়নি। আবার চেষ্টা করুন।",
+                                    isBangla
+                                )
+                        }
+                    }
+                },
+                onBack = { showAdminProfileSetup = false },
                 onSignOut = handleSignOut
             )
         }
@@ -345,10 +455,14 @@ private fun AuthenticatedSessionRoot(
                 viewModel = customerViewModel,
                 userEmail = user.email,
                 defaultDisplayName = user.displayName ?: "New Member",
-                isAdminPreview = isAdmin && previewMemberMode,
+                isAdminPreview = false,
                 initialIsBangla = isBangla,
                 appUpdateManager = appUpdateManager,
-                onExitAdminPreview = { previewMemberMode = false },
+                onExitAdminPreview = {},
+                onAdminPinVerified = {
+                    adminReqError = null
+                    showAdminProfileSetup = true
+                },
                 onBanglaChange = onBanglaChange,
                 onSignOut = handleSignOut
             )

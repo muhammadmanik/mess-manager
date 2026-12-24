@@ -23,17 +23,26 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SelectableChipColors
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwitchColors
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldColors
+import androidx.compose.material3.contentColorFor
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -47,6 +56,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -61,34 +71,140 @@ import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
+import com.example.ui.theme.BgPrimary
 import com.example.ui.theme.BorderNeutral
 import com.example.ui.theme.DangerLight
 import com.example.ui.theme.EmeraldLight
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.InfoLight
+import com.example.ui.theme.PrimaryLime
 import com.example.ui.theme.SemanticDanger
 import com.example.ui.theme.SemanticInfo
 import com.example.ui.theme.SemanticSuccess
 import com.example.ui.theme.SemanticWarning
+import com.example.ui.theme.SurfaceElevated
+import com.example.ui.theme.SurfaceSecondary
+import com.example.ui.theme.SwitchUncheckedBorder
+import com.example.ui.theme.TextDisabled
+import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarningLight
 import com.example.util.BillingCalculator
 import com.example.util.MessLabels
 import kotlin.math.abs
 
 @Composable
+fun messSwitchColors(): SwitchColors = SwitchDefaults.colors(
+    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+    checkedTrackColor = MaterialTheme.colorScheme.primary,
+    checkedBorderColor = MaterialTheme.colorScheme.primary,
+    uncheckedThumbColor = TextSecondary,
+    uncheckedTrackColor = SurfaceElevated,
+    uncheckedBorderColor = SwitchUncheckedBorder,
+    disabledCheckedThumbColor = BgPrimary,
+    disabledCheckedTrackColor = PrimaryLime.copy(alpha = 0.5f),
+    disabledCheckedBorderColor = PrimaryLime.copy(alpha = 0.5f),
+    disabledUncheckedThumbColor = TextDisabled,
+    disabledUncheckedTrackColor = SurfaceSecondary,
+    disabledUncheckedBorderColor = MaterialTheme.colorScheme.outline
+)
+
+@Composable
+fun messDangerButtonColors(): ButtonColors = ButtonDefaults.buttonColors(
+    containerColor = SemanticDanger,
+    contentColor = MaterialTheme.colorScheme.onError,
+    disabledContainerColor = DangerLight,
+    disabledContentColor = SemanticDanger.copy(alpha = 0.6f)
+)
+
+@Composable
+fun messDangerOutlinedButtonColors(): ButtonColors = ButtonDefaults.outlinedButtonColors(
+    contentColor = SemanticDanger,
+    disabledContentColor = SemanticDanger.copy(alpha = 0.55f)
+)
+
+@Composable
+fun messDangerOutlinedBorder(enabled: Boolean = true): BorderStroke = BorderStroke(
+    width = 1.dp,
+    color = if (enabled) SemanticDanger.copy(alpha = 0.72f) else MaterialTheme.colorScheme.outline
+)
+
+@Composable
+fun messFilterChipColors(
+    selectedContainerColor: Color = EmeraldLight,
+    selectedContentColor: Color = MaterialTheme.colorScheme.primary
+): SelectableChipColors = FilterChipDefaults.filterChipColors(
+    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+    labelColor = MaterialTheme.colorScheme.onSurface,
+    iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    selectedContainerColor = selectedContainerColor,
+    selectedLabelColor = selectedContentColor,
+    selectedLeadingIconColor = selectedContentColor,
+    disabledContainerColor = MaterialTheme.colorScheme.surface,
+    disabledLabelColor = TextDisabled,
+    disabledLeadingIconColor = TextDisabled,
+    disabledSelectedContainerColor = selectedContainerColor.copy(alpha = 0.6f)
+)
+
+@Composable
+fun messFilterChipBorder(
+    enabled: Boolean,
+    selected: Boolean,
+    selectedBorderColor: Color = MaterialTheme.colorScheme.primary
+): BorderStroke = FilterChipDefaults.filterChipBorder(
+    enabled = enabled,
+    selected = selected,
+    borderColor = MaterialTheme.colorScheme.outline,
+    selectedBorderColor = selectedBorderColor.copy(alpha = 0.75f),
+    disabledBorderColor = MaterialTheme.colorScheme.outlineVariant,
+    disabledSelectedBorderColor = selectedBorderColor.copy(alpha = 0.4f),
+    borderWidth = 1.dp,
+    selectedBorderWidth = 1.25.dp
+)
+
+@Composable
+fun messOutlinedTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+    disabledTextColor = TextSecondary,
+    errorTextColor = MaterialTheme.colorScheme.onSurface,
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+    disabledBorderColor = MaterialTheme.colorScheme.outlineVariant,
+    errorBorderColor = MaterialTheme.colorScheme.error,
+    focusedLabelColor = MaterialTheme.colorScheme.primary,
+    unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    disabledLabelColor = TextDisabled,
+    focusedPlaceholderColor = TextDisabled,
+    unfocusedPlaceholderColor = TextDisabled,
+    disabledPlaceholderColor = TextDisabled,
+    focusedLeadingIconColor = MaterialTheme.colorScheme.primary,
+    unfocusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    disabledLeadingIconColor = TextDisabled,
+    focusedTrailingIconColor = MaterialTheme.colorScheme.primary,
+    unfocusedTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    disabledTrailingIconColor = TextDisabled,
+    cursorColor = MaterialTheme.colorScheme.primary
+)
+
+@Composable
 fun MessCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     containerColor: Color = MaterialTheme.colorScheme.surface,
+    contentColor: Color = Color.Unspecified,
     borderColor: Color = MaterialTheme.colorScheme.outline,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val resolvedContentColor = contentColor.takeOrElse {
+        contentColorFor(containerColor).takeOrElse { MaterialTheme.colorScheme.onSurface }
+    }
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         shape = RoundedCornerShape(12.dp),
         color = containerColor,
+        contentColor = resolvedContentColor,
         border = BorderStroke(1.dp, borderColor),
         tonalElevation = 0.dp
     ) {
@@ -483,6 +599,7 @@ fun IsoDatePickerField(
             readOnly = true,
             enabled = enabled,
             label = { Text(label) },
+            colors = messOutlinedTextFieldColors(),
             trailingIcon = {
                 IconButton(
                     onClick = { if (enabled) showDialog = true },
@@ -660,7 +777,8 @@ fun DailyBillingBreakdownCard(
                     breakdown.days.forEach { day ->
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(

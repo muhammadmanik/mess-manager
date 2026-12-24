@@ -26,11 +26,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Phone
@@ -43,7 +44,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,20 +60,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import com.example.data.model.BillingType
 import com.example.data.model.CustomerProfile
 import com.example.data.model.MealPackage
 import com.example.data.model.PaymentAccountsConfig
+import com.example.data.model.PaymentRecord
 import com.example.data.model.RefundRecord
 import com.example.data.model.SecurityDeposit
 import com.example.ui.auth.updateCustomerPassword
@@ -83,6 +90,12 @@ import com.example.ui.components.MessCard
 import com.example.ui.components.PaymentSenderInputField
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusBadge
+import com.example.ui.components.messDangerOutlinedBorder
+import com.example.ui.components.messDangerOutlinedButtonColors
+import com.example.ui.components.messFilterChipBorder
+import com.example.ui.components.messFilterChipColors
+import com.example.ui.components.messOutlinedTextFieldColors
+import com.example.ui.components.messSwitchColors
 import com.example.ui.theme.DangerLight
 import com.example.ui.theme.EmeraldBg
 import com.example.ui.theme.EmeraldLight
@@ -91,6 +104,7 @@ import com.example.ui.theme.SecondaryCyan
 import com.example.ui.theme.SemanticDanger
 import com.example.ui.theme.SemanticSuccess
 import com.example.ui.theme.SemanticWarning
+import com.example.ui.theme.SurfaceSecondary
 import com.example.ui.theme.WarningLight
 import com.example.ui.viewmodel.CustomerDashboardData
 import com.example.util.BillingCalculator
@@ -107,12 +121,22 @@ fun CustomerBillingTypeSelectionScreen(
     packages: List<MealPackage>,
     isBangla: Boolean,
     isSubmitting: Boolean,
+    initialSelectedType: BillingType? = null,
     onSelectBillingType: (BillingType) -> Unit,
+    onVerifyAdminPin: ((pin: String, onResult: (Result<Boolean>) -> Unit) -> Unit)? = null,
+    onAdminPinVerified: (() -> Unit)? = null,
     onSignOut: () -> Unit
 ) {
     BackHandler(enabled = true) { }
 
-    var selectedType by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedType by rememberSaveable(initialSelectedType?.key) {
+        mutableStateOf(initialSelectedType?.key ?: customer.effectiveBillingTypeOrNull()?.key)
+    }
+    var registerAsAdmin by rememberSaveable { mutableStateOf(false) }
+    var adminPinInput by rememberSaveable { mutableStateOf("") }
+    var showPinText by remember { mutableStateOf(false) }
+    var isVerifyingPin by remember { mutableStateOf(false) }
+    var adminPinError by remember { mutableStateOf<String?>(null) }
 
     val activePackages = remember(packages) {
         packages
@@ -180,6 +204,184 @@ fun CustomerBillingTypeSelectionScreen(
             }
         }
 
+        if (onVerifyAdminPin != null && onAdminPinVerified != null) {
+            item {
+                MessCard(
+                    containerColor = if (registerAsAdmin) EmeraldBg else MaterialTheme.colorScheme.surface,
+                    borderColor = if (registerAsAdmin) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.testTag("register_as_admin_toggle_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AdminPanelSettings,
+                                contentDescription = null,
+                                tint = if (registerAsAdmin) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tr("Register as Admin", "অ্যাডমিন হিসেবে নিবন্ধন করুন", isBangla),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = tr(
+                                        "Requires Owner-provided Admin Registration PIN",
+                                        "মালিক প্রদত্ত অ্যাডমিন রেজিস্ট্রেশন পিন প্রয়োজন",
+                                        isBangla
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = registerAsAdmin,
+                            enabled = !isSubmitting && !isVerifyingPin,
+                            colors = messSwitchColors(),
+                            onCheckedChange = { checked ->
+                                registerAsAdmin = checked
+                                adminPinError = null
+                                if (!checked) adminPinInput = ""
+                            },
+                            modifier = Modifier.testTag("register_as_admin_switch")
+                        )
+                    }
+                }
+            }
+        }
+
+        if (registerAsAdmin && onVerifyAdminPin != null && onAdminPinVerified != null) {
+            item {
+                MessCard(
+                    borderColor = if (adminPinError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                    modifier = Modifier.testTag("admin_pin_verification_card")
+                ) {
+                    Text(
+                        text = tr("Enter Admin Registration PIN", "অ্যাডমিন রেজিস্ট্রেশন পিন লিখুন", isBangla),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = tr(
+                            "Enter the numeric PIN configured by the Mess Owner to continue to Admin profile setup.",
+                            "অ্যাডমিন প্রোফাইল সেটআপে যেতে মেস মালিকের দেওয়া পিন নম্বর লিখুন।",
+                            isBangla
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = adminPinInput,
+                        onValueChange = { input ->
+                            adminPinInput = input.filter { it.isDigit() }.take(12)
+                            adminPinError = null
+                        },
+                        enabled = !isVerifyingPin,
+                        label = { Text(tr("Admin PIN", "অ্যাডমিন পিন", isBangla)) },
+                        leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showPinText = !showPinText },
+                                modifier = Modifier.testTag("admin_pin_visibility_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (showPinText) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = if (showPinText) {
+                                        tr("Hide PIN", "পিন লুকান", isBangla)
+                                    } else {
+                                        tr("Show PIN", "পিন দেখান", isBangla)
+                                    }
+                                )
+                            }
+                        },
+                        visualTransformation = if (showPinText) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_registration_pin_input")
+                    )
+
+                    if (adminPinError != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = adminPinError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("admin_pin_error_text")
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Button(
+                        onClick = {
+                            val clean = adminPinInput.trim()
+                            if (clean.length < 4) {
+                                adminPinError = tr(
+                                    "Enter a valid numeric PIN (at least 4 digits).",
+                                    "সঠিক পিন নম্বর লিখুন (কমপক্ষে ৪ সংখ্যা)।",
+                                    isBangla
+                                )
+                                return@Button
+                            }
+                            isVerifyingPin = true
+                            adminPinError = null
+                            onVerifyAdminPin(clean) { result ->
+                                isVerifyingPin = false
+                                result.onSuccess { matched ->
+                                    if (matched) {
+                                        adminPinError = null
+                                        onAdminPinVerified()
+                                    } else {
+                                        adminPinError = tr(
+                                            "Incorrect PIN. Please try again or turn off Register as Admin to continue as a customer.",
+                                            "ভুল পিন। আবার চেষ্টা করুন অথবা সাধারণ সদস্য হিসেবে নিবন্ধন করতে সুইচটি বন্ধ করুন।",
+                                            isBangla
+                                        )
+                                    }
+                                }.onFailure { err ->
+                                    adminPinError = err.localizedMessage?.takeIf { it.isNotBlank() }
+                                        ?: tr(
+                                            "Unable to verify PIN right now. Please try again.",
+                                            "এই মুহূর্তে পিন যাচাই করা যায়নি। আবার চেষ্টা করুন।",
+                                            isBangla
+                                        )
+                                }
+                            }
+                        },
+                        enabled = !isVerifyingPin && adminPinInput.isNotBlank(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("verify_admin_pin_button")
+                    ) {
+                        if (isVerifyingPin) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(tr("Verifying...", "যাচাই হচ্ছে...", isBangla))
+                        } else {
+                            Text(tr("Verify PIN & Continue", "পিন যাচাই করে এগিয়ে যান", isBangla))
+                        }
+                    }
+                }
+            }
+        } else {
         item {
             val isMonthlySelected = selectedType == BillingType.MONTHLY_PACKAGE.key
             MessCard(
@@ -311,12 +513,14 @@ fun CustomerBillingTypeSelectionScreen(
                 }
             }
         }
+        }
 
         item {
             OutlinedButton(
                 onClick = onSignOut,
                 enabled = !isSubmitting,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                colors = messDangerOutlinedButtonColors(),
+                border = messDangerOutlinedBorder(!isSubmitting),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
@@ -342,23 +546,30 @@ fun CustomerFirstTimeAdvanceScreen(
     initialMealStartDate: String = "",
     initialPaymentMethod: String = "cash",
     rejectionReason: String? = null,
+    selectedBillingTypeOverride: BillingType? = null,
+    onBackToPackageSelection: (() -> Unit)? = null,
     onCancelResubmission: (() -> Unit)? = null,
     onSubmitResubmission: ((BillingType, MealPackage?, Long, String, String, String?, Uri?) -> Unit)? = null,
     onSubmitAdvanceSetup: (MealPackage?, Long, String, String, String?, Uri) -> Unit,
     onSignOut: () -> Unit,
     paymentAccounts: PaymentAccountsConfig = PaymentAccountsConfig()
 ) {
-    // Prevent accidental back navigation past mandatory initial security deposit entry
+    // Allow returning cleanly to Package Selection (or cancelling resubmission) on Android system Back
     BackHandler(enabled = true) {
-        if (isResubmission && !isSubmitting && onCancelResubmission != null) {
-            onCancelResubmission()
+        if (!isSubmitting) {
+            when {
+                isResubmission && onCancelResubmission != null -> onCancelResubmission()
+                onBackToPackageSelection != null -> onBackToPackageSelection()
+            }
         }
     }
 
-    var chosenBillingTypeKey by rememberSaveable(customer.id, isResubmission) {
-        mutableStateOf(customer.effectiveBillingType().key)
+    var chosenBillingTypeKey by rememberSaveable(customer.id, isResubmission, selectedBillingTypeOverride?.key) {
+        mutableStateOf((selectedBillingTypeOverride ?: customer.effectiveBillingType()).key)
     }
-    val effectiveBillingType = BillingType.fromRaw(chosenBillingTypeKey) ?: customer.effectiveBillingType()
+    val effectiveBillingType = BillingType.fromRaw(chosenBillingTypeKey)
+        ?: selectedBillingTypeOverride
+        ?: customer.effectiveBillingType()
     val isDailyItemized = effectiveBillingType == BillingType.DAILY_ITEMIZED
     val packageOptions = remember(packages) {
         packages
@@ -421,11 +632,39 @@ fun CustomerFirstTimeAdvanceScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        val backAction: (() -> Unit)? = onBackToPackageSelection ?: if (isResubmission) onCancelResubmission else null
+        if (backAction != null) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { if (!isSubmitting) backAction() },
+                        enabled = !isSubmitting,
+                        modifier = Modifier.testTag("deposit_back_to_package_icon_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = tr("Back to Package Selection", "প্যাকেজ নির্বাচনে ফিরে যান", isBangla)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = tr("Back to Package Selection", "প্যাকেজ নির্বাচনে ফিরে যান", isBangla),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+
         if (isResubmission) {
             item {
                 MessCard(
-                    containerColor = DangerLight.copy(alpha = 0.35f),
-                    borderColor = SemanticDanger.copy(alpha = 0.45f),
+                    containerColor = DangerLight,
+                    borderColor = SemanticDanger.copy(alpha = 0.65f),
                     modifier = Modifier.testTag("resubmit_rejection_banner")
                 ) {
                     Row(
@@ -470,8 +709,8 @@ fun CustomerFirstTimeAdvanceScreen(
 
         item {
             MessCard(
-                containerColor = EmeraldBg,
-                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                containerColor = SurfaceSecondary,
+                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -549,10 +788,8 @@ fun CustomerFirstTimeAdvanceScreen(
                                     }
                                 },
                                 label = { Text(MessLabels.billingType(bt, isBangla)) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = EmeraldLight,
-                                    selectedLabelColor = MaterialTheme.colorScheme.primary
-                                ),
+                                colors = messFilterChipColors(),
+                                border = messFilterChipBorder(enabled = !isSubmitting, selected = effectiveBillingType == bt),
                                 modifier = Modifier.testTag("resubmit_billing_type_${bt.key}")
                             )
                         }
@@ -648,7 +885,8 @@ fun CustomerFirstTimeAdvanceScreen(
                                     onClearUploadError()
                                 },
                                 enabled = !isSubmitting,
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                                colors = messDangerOutlinedButtonColors(),
+                                border = messDangerOutlinedBorder(!isSubmitting),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
@@ -868,10 +1106,8 @@ fun CustomerFirstTimeAdvanceScreen(
                                 }
                             },
                             label = { Text(MessLabels.paymentMethod(m, isBangla)) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = EmeraldLight,
-                                selectedLabelColor = MaterialTheme.colorScheme.primary
-                            ),
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = !isSubmitting, selected = paymentMethod == m),
                             modifier = Modifier.testTag("deposit_payment_method_$m")
                         )
                     }
@@ -1021,17 +1257,22 @@ fun CustomerFirstTimeAdvanceScreen(
             }
         }
 
-        if (isResubmission && onCancelResubmission != null) {
+        val secondaryBackAction: (() -> Unit)? = if (isResubmission && onCancelResubmission != null) {
+            onCancelResubmission
+        } else {
+            onBackToPackageSelection
+        }
+        if (secondaryBackAction != null) {
             item {
                 OutlinedButton(
-                    onClick = onCancelResubmission,
+                    onClick = secondaryBackAction,
                     enabled = !isSubmitting,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
-                        .testTag("resubmit_cancel_button")
+                        .testTag("deposit_back_to_package_button")
                 ) {
-                    Text(tr("Back", "ফিরে যান", isBangla))
+                    Text(tr("Back to Package Selection", "প্যাকেজ নির্বাচনে ফিরে যান", isBangla))
                 }
             }
         }
@@ -1040,7 +1281,8 @@ fun CustomerFirstTimeAdvanceScreen(
             OutlinedButton(
                 onClick = onSignOut,
                 enabled = !isSubmitting,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                colors = messDangerOutlinedButtonColors(),
+                border = messDangerOutlinedBorder(!isSubmitting),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
@@ -1127,6 +1369,7 @@ fun SecurityDepositSummaryCard(
     customer: CustomerProfile,
     securityDeposit: SecurityDeposit?,
     refunds: List<RefundRecord> = emptyList(),
+    depositPayments: List<PaymentRecord> = emptyList(),
     isBangla: Boolean,
     onAddDepositClick: (() -> Unit)? = null
 ) {
@@ -1139,7 +1382,7 @@ fun SecurityDepositSummaryCard(
     val startDate = customer.mealStartingDate.ifBlank { customer.joiningDate }
     val refundDate = securityDeposit?.refundDate?.ifBlank { null } ?: customer.securityDepositRefundDate
 
-    MessCard(containerColor = EmeraldBg.copy(alpha = 0.45f)) {
+    MessCard(containerColor = EmeraldBg) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1200,9 +1443,86 @@ fun SecurityDepositSummaryCard(
             valueColor = if (remainingHeld > 0L) MaterialTheme.colorScheme.primary else SemanticSuccess,
             bold = true
         )
+        val sortedDepositPayments = remember(depositPayments) {
+            depositPayments.sortedWith(
+                compareByDescending<PaymentRecord> { it.paymentDate }
+                    .thenByDescending { it.createdAt?.seconds ?: 0L }
+            )
+        }
+        if (sortedDepositPayments.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = tr("Deposit History", "জামানতের ইতিহাস", isBangla),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                sortedDepositPayments.forEach { pay ->
+                    val senderText = pay.senderAccount?.takeIf { it.isNotBlank() }
+                        ?: pay.senderNumber?.takeIf { it.isNotBlank() }
+                        ?: pay.transactionRef?.takeIf { it.isNotBlank() }
+                    androidx.compose.material3.Surface(
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("deposit_history_item_${pay.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${BillingCalculator.formatBdt(pay.amountPoisha)} · ${MessLabels.paymentMethod(pay.paymentMethod, isBangla)}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = buildString {
+                                        append(BillingCalculator.formatDisplayDate(pay.paymentDate))
+                                        if (!senderText.isNullOrBlank()) {
+                                            append(" · ")
+                                            append(senderText)
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (!pay.notes.isNullOrBlank()) {
+                                    Text(
+                                        text = pay.notes,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            StatusBadge(status = pay.status, isBangla = isBangla)
+                        }
+                    }
+                }
+            }
+        }
         val depositRefunds = refunds.filter { it.refundType == "security_deposit" }
         if (depositRefunds.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = tr("Refund History", "ফেরতের ইতিহাস", isBangla),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(modifier = Modifier.height(4.dp))
             depositRefunds.forEach { ref ->
                 Text(
                     text = "• ${BillingCalculator.formatDisplayDate(ref.refundDate)}: ${BillingCalculator.formatBdt(ref.amountPoisha)} (${MessLabels.paymentMethod(ref.refundMethod, isBangla)})",
@@ -1306,9 +1626,14 @@ fun AddSecurityDepositDialog(
                                 errorMsg = null
                             },
                             label = { Text(MessLabels.paymentMethod(method, isBangla)) },
-                            colors = FilterChipDefaults.filterChipColors(
+                            colors = messFilterChipColors(
                                 selectedContainerColor = InfoLight,
-                                selectedLabelColor = SecondaryCyan
+                                selectedContentColor = SecondaryCyan
+                            ),
+                            border = messFilterChipBorder(
+                                enabled = true,
+                                selected = paymentMethod == method,
+                                selectedBorderColor = SecondaryCyan
                             ),
                             modifier = Modifier.testTag("add_deposit_method_$method")
                         )
@@ -1428,10 +1753,13 @@ fun CustomerPendingScreen(
     isSubmitting: Boolean,
     onUpdateContact: (String, String, () -> Unit) -> Unit,
     onChangePhoneNumber: ((String, String, () -> Unit) -> Unit)? = null,
+    onRequestPhoneChange: ((String, () -> Unit) -> Unit)? = null,
     onToggleLanguage: (Boolean) -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val authUser = remember { Firebase.auth.currentUser }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val registeredLoginPhone = remember(authUser) { PhoneUtils.extractPhoneFromInternalEmail(authUser?.email) }
     val isPhonePasswordAccount = registeredLoginPhone != null
 
@@ -1442,6 +1770,9 @@ fun CustomerPendingScreen(
     var contactValidationError by remember { mutableStateOf<String?>(null) }
     var showChangePhoneDialog by remember { mutableStateOf(false) }
     var showPaymentAccountsDialog by remember { mutableStateOf(false) }
+    val pendingProfileRequest = remember(data.nameChangeRequests) {
+        data.nameChangeRequests.firstOrNull { it.status.equals("pending", ignoreCase = true) }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -1452,8 +1783,8 @@ fun CustomerPendingScreen(
     ) {
         item {
             MessCard(
-                containerColor = WarningLight.copy(alpha = 0.45f),
-                borderColor = SemanticWarning.copy(alpha = 0.45f)
+                containerColor = WarningLight,
+                borderColor = SemanticWarning.copy(alpha = 0.55f)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1560,18 +1891,68 @@ fun CustomerPendingScreen(
                             }
                         )
                     },
+                    colors = messOutlinedTextFieldColors(),
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("pending_phone_input")
                 )
-                if (isPhonePasswordAccount && onChangePhoneNumber != null) {
+                if (isPhonePasswordAccount && (onRequestPhoneChange != null || onChangePhoneNumber != null)) {
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(
-                        onClick = { showChangePhoneDialog = true },
+                        onClick = {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            showChangePhoneDialog = true
+                        },
                         modifier = Modifier.fillMaxWidth().testTag("pending_change_phone_number_button")
                     ) {
                         Text(tr("Change Mobile Number", "মোবাইল নম্বর পরিবর্তন করুন", isBangla))
+                    }
+                }
+                if (pendingProfileRequest != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = WarningLight.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, SemanticWarning.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pending_profile_change_request_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = tr("Pending Approval", "অ্যাডমিনের অনুমোদনের অপেক্ষায়", isBangla),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SemanticWarning
+                            )
+                            if (pendingProfileRequest.hasNameChange()) {
+                                Text(
+                                    text = tr(
+                                        "Requested Name: ${pendingProfileRequest.requestedName}",
+                                        "প্রস্তাবিত নাম: ${pendingProfileRequest.requestedName}",
+                                        isBangla
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            if (pendingProfileRequest.hasPhoneChange()) {
+                                Text(
+                                    text = tr(
+                                        "Requested Phone: ${pendingProfileRequest.requestedPhone}",
+                                        "প্রস্তাবিত নম্বর: ${pendingProfileRequest.requestedPhone}",
+                                        isBangla
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
                     }
                 }
                 if (!customer.email.isNullOrBlank() && !PhoneUtils.isInternalPhoneEmail(customer.email)) {
@@ -1591,10 +1972,12 @@ fun CustomerPendingScreen(
                     )
                 }
                 Spacer(modifier = Modifier.height(12.dp))
+                val hasContactChanges = fullName.trim() != customer.fullName.trim() ||
+                    (!isPhonePasswordAccount && phone.trim() != customer.phone.trim())
                 Button(
                     onClick = {
                         val effectivePhone = (registeredLoginPhone ?: phone).trim()
-                        if (fullName.trim().isEmpty() || effectivePhone.length < 4) {
+                        if (fullName.trim().length < 2 || effectivePhone.length < 4) {
                             contactValidationError = tr(
                                 "Please enter your full name and a valid phone number.",
                                 "অনুগ্রহ করে পূর্ণ নাম এবং সঠিক মোবাইল নম্বর দিন।",
@@ -1602,10 +1985,15 @@ fun CustomerPendingScreen(
                             )
                         } else {
                             contactValidationError = null
-                            onUpdateContact(fullName.trim(), effectivePhone) {}
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            onUpdateContact(fullName.trim(), effectivePhone) {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                            }
                         }
                     },
-                    enabled = !isSubmitting,
+                    enabled = !isSubmitting && hasContactChanges,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(46.dp)
@@ -1654,9 +2042,14 @@ fun CustomerPendingScreen(
                         selected = !isBangla,
                         onClick = { onToggleLanguage(false) },
                         label = { Text("English") },
-                        colors = FilterChipDefaults.filterChipColors(
+                        colors = messFilterChipColors(
                             selectedContainerColor = InfoLight,
-                            selectedLabelColor = SecondaryCyan
+                            selectedContentColor = SecondaryCyan
+                        ),
+                        border = messFilterChipBorder(
+                            enabled = true,
+                            selected = !isBangla,
+                            selectedBorderColor = SecondaryCyan
                         ),
                         modifier = Modifier.testTag("pending_lang_en_chip")
                     )
@@ -1664,9 +2057,14 @@ fun CustomerPendingScreen(
                         selected = isBangla,
                         onClick = { onToggleLanguage(true) },
                         label = { Text("বাংলা") },
-                        colors = FilterChipDefaults.filterChipColors(
+                        colors = messFilterChipColors(
                             selectedContainerColor = InfoLight,
-                            selectedLabelColor = SecondaryCyan
+                            selectedContentColor = SecondaryCyan
+                        ),
+                        border = messFilterChipBorder(
+                            enabled = true,
+                            selected = isBangla,
+                            selectedBorderColor = SecondaryCyan
                         ),
                         modifier = Modifier.testTag("pending_lang_bn_chip")
                     )
@@ -1687,7 +2085,7 @@ fun CustomerPendingScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     data.packages.filter { it.active }.forEach { pkg ->
-                        MessCard(containerColor = EmeraldBg.copy(alpha = 0.55f)) {
+                        MessCard(containerColor = SurfaceSecondary) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1750,7 +2148,8 @@ fun CustomerPendingScreen(
         item {
             OutlinedButton(
                 onClick = onSignOut,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                colors = messDangerOutlinedButtonColors(),
+                border = messDangerOutlinedBorder(true),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
@@ -1759,6 +2158,38 @@ fun CustomerPendingScreen(
                 Text(tr("Sign Out", "সাইন আউট", isBangla))
             }
         }
+    }
+
+    if (showChangePhoneDialog) {
+        val requestOnlyMode = onRequestPhoneChange != null
+        ChangePhoneNumberDialog(
+            currentPhone = customer.phone.ifBlank { registeredLoginPhone ?: "" },
+            isBangla = isBangla,
+            isSubmitting = isSubmitting,
+            requirePassword = !requestOnlyMode,
+            onDismiss = {
+                focusManager.clearFocus()
+                keyboardController?.hide()
+                showChangePhoneDialog = false
+            },
+            onSubmit = { pwd, newP ->
+                focusManager.clearFocus()
+                keyboardController?.hide()
+                if (requestOnlyMode) {
+                    onRequestPhoneChange.invoke(newP) {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                        showChangePhoneDialog = false
+                    }
+                } else {
+                    onChangePhoneNumber?.invoke(pwd, newP) {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                        showChangePhoneDialog = false
+                    }
+                }
+            }
+        )
     }
 
     if (showPaymentAccountsDialog) {
@@ -1800,8 +2231,8 @@ fun CustomerInactiveScreen(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         MessCard(
-            containerColor = DangerLight.copy(alpha = 0.35f),
-            borderColor = SemanticDanger.copy(alpha = 0.4f)
+            containerColor = DangerLight,
+            borderColor = SemanticDanger.copy(alpha = 0.65f)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1897,7 +2328,8 @@ fun CustomerInactiveScreen(
 
         OutlinedButton(
             onClick = onSignOut,
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+            colors = messDangerOutlinedButtonColors(),
+            border = messDangerOutlinedBorder(true),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)

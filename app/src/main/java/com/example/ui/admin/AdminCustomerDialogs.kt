@@ -49,10 +49,14 @@ import com.example.ui.components.CustomerAvatar
 import com.example.ui.components.IsoDatePickerField
 import com.example.ui.components.MessCard
 import com.example.ui.components.PaymentSenderInputField
+import com.example.ui.components.messDangerButtonColors
+import com.example.ui.components.messFilterChipBorder
+import com.example.ui.components.messFilterChipColors
+import com.example.ui.components.messOutlinedTextFieldColors
 import com.example.ui.theme.DangerLight
-import com.example.ui.theme.EmeraldLight
 import com.example.ui.theme.SemanticDanger
 import com.example.ui.theme.SemanticWarning
+import com.example.ui.theme.SurfaceSecondary
 import com.example.ui.theme.WarningLight
 import com.example.util.BillingCalculator
 import com.example.util.MessLabels
@@ -290,6 +294,8 @@ fun CustomerEditorDialog(
                                 }
                             },
                             label = { Text(MessLabels.billingType(bt, isBangla)) },
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = true, selected = billingType == bt),
                             modifier = Modifier.testTag("customer_editor_billing_type_${bt.key}")
                         )
                     }
@@ -303,7 +309,9 @@ fun CustomerEditorDialog(
                                 FilterChip(
                                     selected = selectedPkg == null,
                                     onClick = { selectedPkg = null },
-                                    label = { Text(tr("None", "প্যাকেজ নেই", isBangla)) }
+                                    label = { Text(tr("None", "প্যাকেজ নেই", isBangla)) },
+                                    colors = messFilterChipColors(),
+                                    border = messFilterChipBorder(enabled = true, selected = selectedPkg == null)
                                 )
                             }
                         }
@@ -311,7 +319,9 @@ fun CustomerEditorDialog(
                             FilterChip(
                                 selected = selectedPkg?.id == p.id,
                                 onClick = { selectedPkg = p },
-                                label = { Text("${p.name} (${BillingCalculator.formatBdt(p.pricePoisha)})") }
+                                label = { Text("${p.name} (${BillingCalculator.formatBdt(p.pricePoisha)})") },
+                                colors = messFilterChipColors(),
+                                border = messFilterChipBorder(enabled = true, selected = selectedPkg?.id == p.id)
                             )
                         }
                     }
@@ -343,6 +353,8 @@ fun CustomerEditorDialog(
                                 }
                             },
                             label = { Text(MessLabels.status(st, isBangla)) },
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = true, selected = status == st),
                             modifier = Modifier.testTag("customer_editor_status_$st")
                         )
                     }
@@ -460,13 +472,14 @@ fun RejectionReasonPickerDialog(
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = if (isSelected) {
-                                DangerLight.copy(alpha = 0.28f)
+                                DangerLight
                             } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                MaterialTheme.colorScheme.surfaceVariant
                             },
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             border = BorderStroke(
                                 width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) SemanticDanger else MaterialTheme.colorScheme.outlineVariant
+                                color = if (isSelected) SemanticDanger else MaterialTheme.colorScheme.outline
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -511,8 +524,9 @@ fun RejectionReasonPickerDialog(
                 selectedReason?.let { chosen ->
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = WarningLight.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, SemanticWarning.copy(alpha = 0.4f)),
+                        color = WarningLight,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        border = BorderStroke(1.dp, SemanticWarning.copy(alpha = 0.6f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("rejection_reason_preview")
@@ -555,7 +569,7 @@ fun RejectionReasonPickerDialog(
                     onConfirm(chosen, cleanNote)
                 },
                 enabled = !isBusy && selectedReason != null,
-                colors = ButtonDefaults.buttonColors(containerColor = SemanticDanger),
+                colors = messDangerButtonColors(),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("confirm_reject_deposit_button")
@@ -632,8 +646,8 @@ fun ChangeBillingTypeDialog(
                 )
 
                 MessCard(
-                    containerColor = WarningLight.copy(alpha = 0.55f),
-                    borderColor = SemanticWarning.copy(alpha = 0.45f)
+                    containerColor = WarningLight,
+                    borderColor = SemanticWarning.copy(alpha = 0.55f)
                 ) {
                     Text(
                         text = tr(
@@ -683,6 +697,8 @@ fun ChangeBillingTypeDialog(
                                     selected = selectedPkg?.id == p.id,
                                     onClick = { selectedPkg = p },
                                     label = { Text("${p.name} (${BillingCalculator.formatBdt(p.pricePoisha)})") },
+                                    colors = messFilterChipColors(),
+                                    border = messFilterChipBorder(enabled = true, selected = selectedPkg?.id == p.id),
                                     modifier = Modifier.testTag("switch_package_chip_${p.id}")
                                 )
                             }
@@ -690,7 +706,7 @@ fun ChangeBillingTypeDialog(
                     }
                 } else {
                     MessCard(
-                        containerColor = EmeraldLight.copy(alpha = 0.45f)
+                        containerColor = SurfaceSecondary
                     ) {
                         Text(
                             text = tr(
@@ -767,7 +783,9 @@ fun RecordPaymentAdminDialog(
                                 },
                                 label = {
                                     Text(if (chipCode != null) "${c.fullName} $chipCode" else c.fullName)
-                                }
+                                },
+                                colors = messFilterChipColors(),
+                                border = messFilterChipBorder(enabled = true, selected = selectedCustomer.id == c.id)
                             )
                         }
                     }
@@ -818,6 +836,8 @@ fun RecordPaymentAdminDialog(
                                 }
                             },
                             label = { Text(MessLabels.paymentMethod(m, isBangla)) },
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = true, selected = method == m),
                             modifier = Modifier.testTag("admin_payment_method_$m")
                         )
                     }
@@ -827,7 +847,9 @@ fun RecordPaymentAdminDialog(
                         FilterChip(
                             selected = type == t,
                             onClick = { type = t },
-                            label = { Text(MessLabels.paymentType(t, isBangla)) }
+                            label = { Text(MessLabels.paymentType(t, isBangla)) },
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = true, selected = type == t)
                         )
                     }
                 }
@@ -981,6 +1003,7 @@ fun AdminRecordAbsenceDialog(
                     readOnly = true,
                     label = { Text(tr("Vacation End Date (Auto-calculated inclusive)", "ছুটি শেষের তারিখ (স্বয়ংক্রিয়)", isBangla)) },
                     singleLine = true,
+                    colors = messOutlinedTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("admin_absence_end_date_display")
@@ -1001,12 +1024,16 @@ fun AdminRecordAbsenceDialog(
                             absenceType = "full_day"
                             if (days in 1L..31L) mealsStr = (days * 3L).toString()
                         },
-                        label = { Text(tr("Full Day", "পূর্ণ দিন", isBangla)) }
+                        label = { Text(tr("Full Day", "পূর্ণ দিন", isBangla)) },
+                        colors = messFilterChipColors(),
+                        border = messFilterChipBorder(enabled = true, selected = absenceType == "full_day")
                     )
                     FilterChip(
                         selected = absenceType == "meal_wise",
                         onClick = { absenceType = "meal_wise" },
-                        label = { Text(tr("Meal Wise", "বেলা অনুযায়ী", isBangla)) }
+                        label = { Text(tr("Meal Wise", "বেলা অনুযায়ী", isBangla)) },
+                        colors = messFilterChipColors(),
+                        border = messFilterChipBorder(enabled = true, selected = absenceType == "meal_wise")
                     )
                 }
                 OutlinedTextField(
@@ -1124,6 +1151,8 @@ fun AdminEditAbsenceDialog(
                                     }
                                 )
                             },
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = true, selected = status == st),
                             modifier = Modifier.testTag("admin_edit_absence_status_$st")
                         )
                     }
@@ -1172,6 +1201,7 @@ fun AdminEditAbsenceDialog(
                     readOnly = true,
                     label = { Text(tr("Vacation End Date (Auto-calculated inclusive)", "ছুটি শেষের তারিখ (স্বয়ংক্রিয়)", isBangla)) },
                     singleLine = true,
+                    colors = messOutlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1181,12 +1211,16 @@ fun AdminEditAbsenceDialog(
                             absenceType = "full_day"
                             if (days in 1L..31L) mealsStr = (days * 3L).toString()
                         },
-                        label = { Text(tr("Full Day", "পূর্ণ দিন", isBangla)) }
+                        label = { Text(tr("Full Day", "পূর্ণ দিন", isBangla)) },
+                        colors = messFilterChipColors(),
+                        border = messFilterChipBorder(enabled = true, selected = absenceType == "full_day")
                     )
                     FilterChip(
                         selected = absenceType == "meal_wise",
                         onClick = { absenceType = "meal_wise" },
-                        label = { Text(tr("Meal Wise", "বেলা অনুযায়ী", isBangla)) }
+                        label = { Text(tr("Meal Wise", "বেলা অনুযায়ী", isBangla)) },
+                        colors = messFilterChipColors(),
+                        border = messFilterChipBorder(enabled = true, selected = absenceType == "meal_wise")
                     )
                 }
                 OutlinedTextField(

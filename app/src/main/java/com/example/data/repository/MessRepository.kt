@@ -3,6 +3,8 @@ package com.example.data.repository
 import android.content.Context
 import com.example.R
 import com.example.data.model.AbsenceRequest
+import com.example.data.model.AdminRegistrationPinConfig
+import com.example.data.model.AdminRegistrationRequest
 import com.example.data.model.AppNotification
 import com.example.data.model.BillingCycle
 import com.example.data.model.BillingType
@@ -91,6 +93,190 @@ class MessRepository(
             throw e
         } catch (_: Exception) {
             false
+        }
+    }
+
+    fun observeIsAdminRealtime(user: FirebaseUser): Flow<Boolean> = flow {
+        if (isBootstrappedAdmin(user)) {
+            emit(true)
+            return@flow
+        }
+        emitAll(
+            db.collection("admins").document(user.uid)
+                .snapshots()
+                .map { snap -> snap.exists() }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    emit(false)
+                }
+        )
+    }
+
+    fun observeAdminRegistrationPinConfig(): Flow<AdminRegistrationPinConfig> = flow {
+        val uid = requireUserId()
+        emitAll(
+            db.collection("app_config").document("admin_registration")
+                .snapshots()
+                .map { snap ->
+                    snap.toObject(AdminRegistrationPinConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        ?: AdminRegistrationPinConfig()
+                }
+                .catch { error ->
+                    logFlowError(error, OperationType.GET, "app_config/admin_registration", uid)
+                    if (error is FirebaseFirestoreException && error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        emit(AdminRegistrationPinConfig())
+                    } else {
+                        throw error
+                    }
+                }
+        )
+    }
+
+    suspend fun verifyAdminRegistrationPin(rawPin: String): Result<Boolean> {
+        val cleanPin = rawPin.trim()
+        if (!AdminRegistrationPinConfig.isValidPinFormat(cleanPin)) {
+            return Result.failure(IllegalArgumentException("Enter a valid numeric PIN (4 to 12 digits)."))
+        }
+        return try {
+            requireUserId()
+            val snap = db.collection("app_config").document("admin_registration").get().await()
+            val config = snap.toObject(AdminRegistrationPinConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            if (config == null || !config.isConfigured()) {
+                return Result.failure(IllegalStateException("Admin registration PIN has not been configured by the Owner yet."))
+            }
+            val matched = AdminRegistrationPinConfig.matchesPin(cleanPin, config.pinHash)
+            Result.success(matched)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "app_config/admin_registration")
+            Result.failure(e)
+        }
+    }
+
+    fun observeOwnAdminRequest(uid: String): Flow<AdminRegistrationRequest?> = flow {
+        if (uid.isBlank()) {
+            emit(null)
+            return@flow
+        }
+        emitAll(
+            db.collection("admin_requests").document(uid)
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(AdminRegistrationRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else {
+                        null
+                    }
+                }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    logFlowError(error, OperationType.GET, "admin_requests/$uid", uid)
+                    emit(null)
+                }
+        )
+    }
+
+    suspend fun submitAdminRegistrationRequest(
+        fullName: String,
+        phone: String?,
+        email: String?,
+        profileImageBytes: ByteArray? = null,
+        onProgress: (Float) -> Unit = {}
+    ): Result<Unit> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        val reqRef = db.collection("admin_requests").document(uid)
+        return try {
+            val cleanName = fullName.trim().take(100)
+            require(cleanName.isNotEmpty()) { "Full name is required." }
+            val cleanPhone = phone?.trim()?.takeIf { it.isNotEmpty() }?.take(30)
+            val cleanEmail = email?.trim()?.takeIf { it.isNotEmpty() && !PhoneUtils.isInternalPhoneEmail(it) }?.take(150)
+
+            var uploadedUrl: String? = null
+            var uploadedPublicId: String? = null
+            if (profileImageBytes != null && profileImageBytes.isNotEmpty()) {
+                val uploadRes = uploadProfileImageBytes(uid, profileImageBytes, onProgress)
+                uploadedUrl = uploadRes.secureUrl
+                uploadedPublicId = uploadRes.publicId
+            }
+
+            val existingSnap = reqRef.get().await()
+            if (existingSnap.exists()) {
+                val currentStatus = existingSnap.getString("status").orEmpty()
+                if (currentStatus.equals(AdminRegistrationRequest.STATUS_PENDING, ignoreCase = true)) {
+                    return Result.success(Unit)
+                }
+                if (currentStatus.equals(AdminRegistrationRequest.STATUS_APPROVED, ignoreCase = true)) {
+                    return Result.success(Unit)
+                }
+                val updates = mutableMapOf<String, Any>(
+                    "fullName" to cleanName,
+                    "status" to AdminRegistrationRequest.STATUS_PENDING,
+                    "reviewedBy" to FieldValue.delete(),
+                    "reviewedAt" to FieldValue.delete(),
+                    "rejectionReason" to FieldValue.delete(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (cleanEmail != null) updates["email"] = cleanEmail
+                if (cleanPhone != null) updates["phone"] = cleanPhone
+                if (uploadedUrl != null) updates["profileImageUrl"] = uploadedUrl
+                if (uploadedPublicId != null) updates["profileImagePublicId"] = uploadedPublicId
+                reqRef.update(updates).await()
+            } else {
+                val request = AdminRegistrationRequest(
+                    id = uid,
+                    userId = uid,
+                    fullName = cleanName,
+                    email = cleanEmail,
+                    phone = cleanPhone,
+                    profileImageUrl = uploadedUrl,
+                    profileImagePublicId = uploadedPublicId,
+                    status = AdminRegistrationRequest.STATUS_PENDING
+                )
+                reqRef.set(request.toCreateMap()).await()
+            }
+
+            val phoneDisplay = cleanPhone ?: "No phone"
+            sendAdminNotification(
+                title = "New Admin Approval Request",
+                titleBn = "নতুন অ্যাডমিন অনুমোদনের আবেদন",
+                message = "$cleanName ($phoneDisplay) requested Admin access via PIN verification.",
+                messageBn = "$cleanName ($phoneDisplay) পিন যাচাইয়ের মাধ্যমে অ্যাডমিন অ্যাক্সেসের আবেদন করেছেন।",
+                category = "customer",
+                relatedCustomerId = uid,
+                relatedCustomerName = cleanName,
+                relatedCustomerPhone = cleanPhone,
+                registrationTimeLabel = BillingCalculator.nowDisplayLabel()
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, reqRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun uploadOwnStaffProfilePhoto(
+        profileImageBytes: ByteArray,
+        onProgress: (Float) -> Unit = {}
+    ): Result<CloudinaryUploadResult> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        return try {
+            val uploadResult = uploadProfileImageBytes(uid, profileImageBytes, onProgress)
+            Result.success(uploadResult)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
@@ -193,6 +379,13 @@ class MessRepository(
                     } catch (_: Exception) {
                         custRef.set(customer.toCreateMap()).await()
                     }
+                    if (customer.phone.isNotBlank()) {
+                        claimPhoneIndexBestEffort(
+                            e164Phone = customer.phone,
+                            uid = user.uid,
+                            authEmail = user.email?.takeIf { PhoneUtils.isInternalPhoneEmail(it) }
+                        )
+                    }
                     val phoneDisplay = customer.phone.ifBlank { "No phone" }
                     sendAdminNotification(
                         title = "New Customer Pending Approval",
@@ -207,6 +400,14 @@ class MessRepository(
                     )
                 } else {
                     syncLinkedAuthProfile(user, preferredFullName, resolvedPhone)
+                    val existingPhone = custSnap.getString("phone")?.trim().orEmpty()
+                    if (existingPhone.isNotBlank()) {
+                        claimPhoneIndexBestEffort(
+                            e164Phone = existingPhone,
+                            uid = user.uid,
+                            authEmail = user.email?.takeIf { PhoneUtils.isInternalPhoneEmail(it) }
+                        )
+                    }
                 }
             }
             Result.success(admin)
@@ -628,62 +829,6 @@ class MessRepository(
         }
     }
 
-    suspend fun updateOwnCustomerContact(customerId: String, fullName: String, phone: String): Result<Unit> {
-        val path = "customers/$customerId"
-        return try {
-            val uid = requireUserId()
-            require(fullName.trim().length in 1..100) { "Name must be 1-100 characters" }
-            require(phone.trim().length in 4..30) { "Phone must be 4-30 characters" }
-            db.collection("customers").document(customerId).update(
-                mapOf(
-                    "fullName" to fullName.trim(),
-                    "phone" to phone.trim(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            db.collection("users").document(uid).update(
-                mapOf(
-                    "fullName" to fullName.trim(),
-                    "phone" to phone.trim(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun submitExtraFoodEntry(
-        customer: CustomerProfile,
-        entryDate: String,
-        mealType: String,
-        item: ExtraFoodItem,
-        quantity: Long,
-        note: String?,
-        submissionGroupId: String = System.currentTimeMillis().toString()
-    ): Result<Unit> {
-        return submitExtraFoodBatch(
-            customer = customer,
-            entryDate = entryDate,
-            mealType = mealType,
-            items = listOf(
-                ExtraFoodDraftItem(
-                    foodItemId = item.id,
-                    foodName = item.name,
-                    foodNameBn = item.nameBn,
-                    quantity = quantity,
-                    unitPricePoisha = item.pricePoisha
-                )
-            ),
-            note = note,
-            submissionGroupId = submissionGroupId
-        )
-    }
-
     suspend fun submitExtraFoodBatch(
         customer: CustomerProfile,
         entryDate: String,
@@ -798,32 +943,6 @@ class MessRepository(
         }
     }
 
-    suspend fun selectInitialBillingType(
-        customer: CustomerProfile,
-        billingType: BillingType
-    ): Result<Unit> {
-        val custRef = db.collection("customers").document(customer.id)
-        return try {
-            val uid = requireUserId()
-            require(customer.userId == uid && customer.id == uid) { "Account mismatch." }
-            require(customer.status in setOf("pending", "active")) { "Membership status cannot select billing type." }
-            require(customer.initialAdvanceCompleted != true) { "Initial setup has already been completed." }
-            require(!customer.hasExplicitBillingType()) { "Billing system has already been selected." }
-            custRef.update(
-                mapOf(
-                    "billingType" to billingType.key,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, custRef.path)
-            Result.failure(e)
-        }
-    }
-
     suspend fun submitInitialAdvanceSetup(
         customer: CustomerProfile,
         selectedPackage: MealPackage?,
@@ -834,11 +953,12 @@ class MessRepository(
         profileImageBytes: ByteArray,
         onProgress: (Float) -> Unit = {},
         senderNumber: String? = null,
-        senderAccount: String? = null
+        senderAccount: String? = null,
+        chosenBillingType: BillingType? = null
     ): Result<Unit> {
         val custRef = db.collection("customers").document(customer.id)
         val depositRef = db.collection("security_deposits").document(customer.id)
-        val depositPaymentRef = db.collection("payments").document("dep_init_${customer.id}")
+        val initPaymentRef = db.collection("payments").document("dep_init_${customer.id}")
         return try {
             val uid = requireUserId()
             require(customer.userId == uid && customer.id == uid) { "Account mismatch." }
@@ -847,7 +967,8 @@ class MessRepository(
             require(profileImageBytes.isNotEmpty()) {
                 "Please upload a profile picture before submitting."
             }
-            val isDaily = customer.effectiveBillingType() == BillingType.DAILY_ITEMIZED
+            val resolvedBillingType = chosenBillingType ?: customer.effectiveBillingType()
+            val isDaily = resolvedBillingType == BillingType.DAILY_ITEMIZED
             if (!isDaily) {
                 require(
                     selectedPackage != null &&
@@ -886,6 +1007,19 @@ class MessRepository(
             val cleanRef = (resolvedSenderAccount ?: resolvedSenderNumber ?: transactionRef)
                 ?.trim()?.takeIf { it.isNotEmpty() }?.take(120)
             val formattedMealStart = BillingCalculator.formatDisplayDate(mealStartingDate)
+            val existingDepositSnap = depositRef.get().await()
+            val existingInitPaymentSnap = initPaymentRef.get().await()
+            val existingDeposit = if (existingDepositSnap.exists()) {
+                existingDepositSnap.toObject(SecurityDeposit::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            } else null
+            val nextSubmissionCount = (existingDeposit?.submissionCount ?: 0L) + 1L
+            val depositPaymentRef = if (existingInitPaymentSnap.exists()) {
+                val token = UUID.randomUUID().toString().replace("-", "").take(20)
+                db.collection("payments").document("dep_resub_${customer.id}_$token")
+            } else {
+                initPaymentRef
+            }
+
             val deposit = SecurityDeposit(
                 userId = uid,
                 customerId = customer.id,
@@ -902,7 +1036,7 @@ class MessRepository(
                 status = "held",
                 notes = "Initial Security Deposit / জামানত (Meal start: $formattedMealStart)",
                 approvalStatus = "pending",
-                submissionCount = 1L
+                submissionCount = nextSubmissionCount
             )
             val depositPayment = PaymentRecord(
                 userId = uid,
@@ -955,7 +1089,31 @@ class MessRepository(
             }
 
             db.runBatch { batch ->
-                batch.set(depositRef, deposit.toCreateMap())
+                if (existingDepositSnap.exists()) {
+                    val depUpdates = mutableMapOf<String, Any>(
+                        "customerName" to customer.fullName,
+                        "originalAmountPoisha" to advanceAmountPoisha,
+                        "refundedAmountPoisha" to 0L,
+                        "remainingAmountPoisha" to advanceAmountPoisha,
+                        "depositDate" to depositDate,
+                        "mealStartingDate" to mealStartingDate,
+                        "paymentMethod" to normalizedMethod,
+                        "status" to "held",
+                        "approvalStatus" to "pending",
+                        "submissionCount" to nextSubmissionCount,
+                        "notes" to "Initial Security Deposit / জামানত (Meal start: $formattedMealStart)",
+                        "reviewedBy" to FieldValue.delete(),
+                        "reviewedAt" to FieldValue.delete(),
+                        "rejectionReason" to FieldValue.delete(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (cleanRef != null) depUpdates["transactionRef"] = cleanRef else depUpdates["transactionRef"] = FieldValue.delete()
+                    if (resolvedSenderNumber != null) depUpdates["senderNumber"] = resolvedSenderNumber else depUpdates["senderNumber"] = FieldValue.delete()
+                    if (resolvedSenderAccount != null) depUpdates["senderAccount"] = resolvedSenderAccount else depUpdates["senderAccount"] = FieldValue.delete()
+                    batch.update(depositRef, depUpdates)
+                } else {
+                    batch.set(depositRef, deposit.toCreateMap())
+                }
                 batch.set(depositPaymentRef, depositPayment.toCreateMap())
                 batch.update(custRef, custUpdates)
             }.await()
@@ -1010,7 +1168,8 @@ class MessRepository(
         val custRef = db.collection("customers").document(customer.id)
         val depositRef = db.collection("security_deposits").document(customer.id)
         val userRef = db.collection("users").document(customer.userId)
-        val resubPaymentId = "dep_resub_${customer.id}_${System.currentTimeMillis()}"
+        val resubToken = UUID.randomUUID().toString().replace("-", "").take(20)
+        val resubPaymentId = "dep_resub_${customer.id}_$resubToken"
         val depositPaymentRef = db.collection("payments").document(resubPaymentId)
         return try {
             val uid = requireUserId()
@@ -1614,13 +1773,13 @@ class MessRepository(
         senderOrAccount: String?,
         paymentDate: String,
         notes: String?,
-        submissionToken: String = System.currentTimeMillis().toString()
+        submissionToken: String = UUID.randomUUID().toString().replace("-", "").take(20)
     ): Result<Unit> {
         val activeUid = auth.currentUser?.uid ?: customer.userId
         val cleanToken = submissionToken
             .filter { it.isLetterOrDigit() || it == '_' || it == '-' }
             .take(40)
-            .ifBlank { System.currentTimeMillis().toString() }
+            .ifBlank { UUID.randomUUID().toString().replace("-", "").take(20) }
         val docRef = db.collection("payments").document("dep_add_${activeUid}_$cleanToken")
         return try {
             val uid = requireUserId()
@@ -1683,37 +1842,97 @@ class MessRepository(
     suspend fun submitNameChangeRequest(
         customer: CustomerProfile,
         requestedName: String,
-        reason: String?
+        reason: String?,
+        requestedPhone: String? = null
     ): Result<Unit> {
         val activeUid = auth.currentUser?.uid ?: customer.userId
-        val docRef = db.collection("name_change_requests").document("ncr_${activeUid}_${System.currentTimeMillis()}")
+        val token = UUID.randomUUID().toString().replace("-", "").take(12)
+        val docRef = db.collection("name_change_requests").document("ncr_${activeUid}_${System.currentTimeMillis()}_$token")
         return try {
             val uid = requireUserId()
             require(customer.userId == uid) { "Account mismatch." }
-            val cleanRequested = requestedName.trim().take(100)
-            require(cleanRequested.length >= 2) { "Enter a valid name (at least 2 characters)." }
             val currentName = customer.fullName.trim().ifBlank { "Member" }.take(100)
-            require(!cleanRequested.equals(currentName, ignoreCase = false)) {
-                "Requested name must be different from your current name."
+            val currentPhoneRaw = customer.phone.trim().take(30)
+            val normalizedCurrentPhone = if (currentPhoneRaw.isNotEmpty()) {
+                PhoneUtils.formatBangladeshPhoneNumber(currentPhoneRaw) ?: currentPhoneRaw
+            } else ""
+            val cleanRequestedName = requestedName.trim().take(100).ifBlank { currentName }
+            val cleanRequestedPhone = requestedPhone?.trim()?.take(30)?.takeIf { it.isNotEmpty() }
+
+            val normalizedReqPhone = cleanRequestedPhone?.let {
+                PhoneUtils.formatBangladeshPhoneNumber(it)
+                    ?: throw IllegalArgumentException("Enter a valid Bangladesh mobile number.")
             }
+            val nameChanged = !cleanRequestedName.equals(currentName, ignoreCase = false)
+            val phoneChanged = normalizedReqPhone != null && normalizedReqPhone != normalizedCurrentPhone
+
+            require(nameChanged || phoneChanged) {
+                "Enter a new name or mobile number different from your current profile."
+            }
+            if (nameChanged) {
+                require(cleanRequestedName.length >= 2) { "Enter a valid name (at least 2 characters)." }
+            }
+            if (phoneChanged && normalizedReqPhone != null) {
+                val newDigits = PhoneUtils.normalizeToDigits(normalizedReqPhone)
+                if (newDigits.length in 8..15) {
+                    val existingIndex = db.collection("phone_index").document(newDigits).get().await()
+                    if (existingIndex.exists() && existingIndex.getBoolean("active") != false) {
+                        val ownerUid = existingIndex.getString("uid")
+                        if (!ownerUid.isNullOrBlank() && ownerUid != uid) {
+                            throw IllegalArgumentException("This mobile number is already registered to another account.")
+                        }
+                    }
+                }
+            }
+            val currentPhone = normalizedCurrentPhone
+            val requestType = when {
+                nameChanged && phoneChanged -> "both"
+                phoneChanged -> "phone"
+                else -> "name"
+            }
+
             val request = NameChangeRequest(
                 userId = uid,
                 customerId = customer.id.ifBlank { uid },
                 currentName = currentName,
-                requestedName = cleanRequested,
+                requestedName = cleanRequestedName,
+                currentPhone = currentPhone.ifBlank { null },
+                requestedPhone = normalizedReqPhone,
+                requestType = requestType,
                 reason = reason?.trim()?.takeIf { it.isNotEmpty() }?.take(250),
                 status = "pending"
             )
             docRef.set(request.toCreateMap()).await()
+
+            val (title, titleBn, msgEn, msgBn) = when (requestType) {
+                "both" -> arrayOf(
+                    "Name & Phone Change Request",
+                    "নাম ও মোবাইল নম্বর পরিবর্তনের অনুরোধ",
+                    "$currentName requested profile update: Name → $cleanRequestedName, Phone → ${normalizedReqPhone.orEmpty()}.",
+                    "$currentName নাম ($cleanRequestedName) ও মোবাইল নম্বর (${normalizedReqPhone.orEmpty()}) পরিবর্তনের অনুরোধ করেছেন।"
+                )
+                "phone" -> arrayOf(
+                    "Phone Number Change Request",
+                    "মোবাইল নম্বর পরিবর্তনের অনুরোধ",
+                    "$currentName requested to change their mobile number to ${normalizedReqPhone.orEmpty()}.",
+                    "$currentName তার মোবাইল নম্বর পরিবর্তন করে ${normalizedReqPhone.orEmpty()} করার অনুরোধ করেছেন।"
+                )
+                else -> arrayOf(
+                    "Name Change Request",
+                    "নাম পরিবর্তনের অনুরোধ",
+                    "$currentName requested to change their name to $cleanRequestedName.",
+                    "$currentName তার নাম পরিবর্তন করে $cleanRequestedName করার অনুরোধ করেছেন।"
+                )
+            }
             sendAdminNotification(
-                title = "Name Change Request",
-                titleBn = "নাম পরিবর্তনের অনুরোধ",
-                message = "$currentName requested to change their name to $cleanRequested.",
-                messageBn = "$currentName তার নাম পরিবর্তন করে $cleanRequested করার অনুরোধ করেছেন।",
+                title = title,
+                titleBn = titleBn,
+                message = msgEn,
+                messageBn = msgBn,
                 category = "customer",
                 relatedCustomerId = customer.id.ifBlank { uid },
                 relatedCustomerName = currentName,
-                relatedCustomerPhone = customer.phone.takeIf { it.isNotBlank() }
+                relatedCustomerPhone = currentPhone.takeIf { it.isNotBlank() }
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1793,14 +2012,29 @@ class MessRepository(
         }
     }
 
-    suspend fun claimPhoneIndexBestEffort(e164Phone: String, uid: String) {
+    suspend fun claimPhoneIndexBestEffort(
+        e164Phone: String,
+        uid: String,
+        authEmail: String? = null
+    ) {
         try {
-            val digits = PhoneUtils.normalizeToDigits(e164Phone)
-            if (digits.length >= 8) {
+            val normalizedPhone = PhoneUtils.formatBangladeshPhoneNumber(e164Phone) ?: e164Phone.trim()
+            val digits = PhoneUtils.normalizeToDigits(normalizedPhone)
+            if (digits.length in 8..15) {
                 val indexRef = db.collection("phone_index").document(digits)
                 val snap = indexRef.get().await()
                 if (!snap.exists()) {
-                    indexRef.set(mapOf("uid" to uid, "phone" to e164Phone, "createdAt" to FieldValue.serverTimestamp())).await()
+                    val data = mutableMapOf<String, Any>(
+                        "uid" to uid,
+                        "phone" to normalizedPhone,
+                        "active" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    authEmail?.trim()?.takeIf { PhoneUtils.isInternalPhoneEmail(it) }?.let {
+                        data["authEmail"] = it
+                    }
+                    indexRef.set(data).await()
                 }
             }
         } catch (_: Exception) {}
@@ -1813,14 +2047,15 @@ class MessRepository(
         isBangla: Boolean
     ): Result<Unit> {
         val uid = user.uid
-        val newDigits = PhoneUtils.normalizeToDigits(newE164Phone)
-        if (newDigits.length < 8) {
+        val normalizedNewPhone = PhoneUtils.formatBangladeshPhoneNumber(newE164Phone) ?: newE164Phone.trim()
+        val newDigits = PhoneUtils.normalizeToDigits(normalizedNewPhone)
+        if (newDigits.length !in 8..15) {
             return Result.failure(IllegalArgumentException(tr("Invalid phone number digits.", "অবৈধ মোবাইল নম্বর।", isBangla)))
         }
         return try {
             val indexRef = db.collection("phone_index").document(newDigits)
             val indexSnap = indexRef.get().await()
-            if (indexSnap.exists()) {
+            if (indexSnap.exists() && indexSnap.getBoolean("active") != false) {
                 val ownerUid = indexSnap.getString("uid")
                 if (ownerUid != null && ownerUid != uid) {
                     return Result.failure(IllegalArgumentException(tr("This phone number is already registered by another account.", "এই মোবাইল নম্বরটি অন্য অ্যাকাউন্টে নিবন্ধিত।", isBangla)))
@@ -1829,30 +2064,54 @@ class MessRepository(
 
             val oldEmail = user.email ?: ""
             val isPhonePassword = PhoneUtils.isInternalPhoneEmail(oldEmail)
+            var updatedAuthEmail: String? = null
             if (isPhonePassword) {
                 if (currentPassword.isBlank()) {
                     return Result.failure(IllegalArgumentException(tr("Current password is required to change phone number.", "মোবাইল নম্বর পরিবর্তনের জন্য বর্তমান পাসওয়ার্ড প্রয়োজন।", isBangla)))
                 }
                 val credential = com.google.firebase.auth.EmailAuthProvider.getCredential(oldEmail, currentPassword)
                 user.reauthenticate(credential).await()
-                val newInternalEmail = PhoneUtils.phoneToInternalEmail(newE164Phone)
+                val newInternalEmail = PhoneUtils.phoneToInternalEmail(normalizedNewPhone)
                 try {
                     user.updateEmail(newInternalEmail).await()
+                    updatedAuthEmail = newInternalEmail
                 } catch (authErr: Exception) {
                     return Result.failure(IllegalArgumentException(tr("Failed to update login credentials: ${authErr.localizedMessage}", "লগইন তথ্য আপডেট ব্যর্থ: ${authErr.localizedMessage}", isBangla)))
                 }
             }
 
             val oldCustSnap = db.collection("customers").document(uid).get().await()
-            val oldPhone = oldCustSnap.getString("phone") ?: ""
-            val oldDigits = PhoneUtils.normalizeToDigits(oldPhone)
+            val oldPhoneRaw = oldCustSnap.getString("phone") ?: ""
+            val oldNormalizedPhone = if (oldPhoneRaw.isNotBlank()) {
+                PhoneUtils.formatBangladeshPhoneNumber(oldPhoneRaw) ?: oldPhoneRaw
+            } else ""
+            val oldDigits = PhoneUtils.normalizeToDigits(oldNormalizedPhone)
+
+            val newIndexData = mutableMapOf<String, Any>(
+                "uid" to uid,
+                "phone" to normalizedNewPhone,
+                "active" to true,
+                "createdAt" to (indexSnap.getTimestamp("createdAt") ?: FieldValue.serverTimestamp()),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (updatedAuthEmail != null) {
+                newIndexData["authEmail"] = updatedAuthEmail
+            }
 
             val batch = db.batch()
-            batch.update(db.collection("users").document(uid), mapOf("phone" to newE164Phone, "updatedAt" to FieldValue.serverTimestamp()))
-            batch.update(db.collection("customers").document(uid), mapOf("phone" to newE164Phone, "updatedAt" to FieldValue.serverTimestamp()))
-            batch.set(indexRef, mapOf("uid" to uid, "phone" to newE164Phone, "createdAt" to FieldValue.serverTimestamp()))
-            if (oldDigits.isNotBlank() && oldDigits != newDigits) {
-                batch.delete(db.collection("phone_index").document(oldDigits))
+            batch.update(db.collection("users").document(uid), mapOf("phone" to normalizedNewPhone, "updatedAt" to FieldValue.serverTimestamp()))
+            batch.update(db.collection("customers").document(uid), mapOf("phone" to normalizedNewPhone, "updatedAt" to FieldValue.serverTimestamp()))
+            batch.set(indexRef, newIndexData)
+            if (oldDigits.length in 8..15 && oldDigits != newDigits) {
+                batch.set(
+                    db.collection("phone_index").document(oldDigits),
+                    mapOf(
+                        "uid" to uid,
+                        "phone" to oldNormalizedPhone.ifBlank { "+$oldDigits" },
+                        "active" to false,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
             }
             batch.commit().await()
 

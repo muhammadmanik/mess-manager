@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -25,15 +24,23 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,6 +73,9 @@ import com.example.data.model.DailyBill
 import com.example.data.model.ExtraFoodEntry
 import com.example.data.model.NameChangeRequest
 import com.example.data.model.PaymentRecord
+import com.example.ui.components.messDangerButtonColors
+import com.example.ui.components.messDangerOutlinedBorder
+import com.example.ui.components.messDangerOutlinedButtonColors
 import com.example.ui.components.CustomerAvatar
 import com.example.ui.components.DailyBillingBreakdownCard
 import com.example.ui.components.EmptyStateCard
@@ -101,13 +111,21 @@ fun AdminCustomerDetailScreen(
     isBangla: Boolean,
     isBusy: Boolean,
     viewModel: AdminViewModel? = null,
+    initialTabKey: String? = null,
     onBack: () -> Unit
 ) {
     BackHandler { onBack() }
 
     val context = LocalContext.current
     val isDailyItemized = customer.isDailyItemized()
-    var activeTab by remember(customer.id, isDailyItemized) { mutableIntStateOf(0) }
+    val resolvedInitialTab = when (initialTabKey) {
+        "requests" -> if (isDailyItemized) 2 else 3
+        "payments" -> 1
+        else -> 0
+    }
+    var activeTab by remember(customer.id, isDailyItemized, initialTabKey) { mutableIntStateOf(resolvedInitialTab) }
+    var showPhotoViewer by remember { mutableStateOf(false) }
+    var showReactivateConfirmDialog by remember { mutableStateOf(false) }
     var showEditCustomer by remember { mutableStateOf(false) }
     var showChangeBillingTypeDialog by remember { mutableStateOf(false) }
     var showAddDailyBillDialog by remember { mutableStateOf(false) }
@@ -135,24 +153,36 @@ fun AdminCustomerDetailScreen(
         }
     }
 
-    val custEntries = remember(data.extraFoodEntries, customer.id) {
-        data.extraFoodEntries.filter { it.customerId == customer.id }
+    val custEntries = remember(data.extraFoodEntries, customer) {
+        data.extraFoodEntries.filter {
+            it.customerId == customer.id &&
+                BillingCalculator.isFromCurrentMembership(customer, it.createdAt, it.entryDate, it.billingMonth)
+        }
     }
     val activeCustEntries = remember(custEntries) {
         custEntries.filter { it.status != "deleted" }
     }
-    val custDailyBills = remember(data.dailyBills, customer.id) {
+    val custDailyBills = remember(data.dailyBills, customer) {
         data.dailyBillsForCustomer(customer.id)
+            .filter {
+                BillingCalculator.isFromCurrentMembership(customer, it.createdAt, it.billDate, it.billingMonth)
+            }
             .sortedWith(
                 compareByDescending<DailyBill> { it.billDate }
                     .thenByDescending { it.createdAt?.seconds ?: 0L }
             )
     }
-    val custAbsences = remember(data.absenceRequests, customer.id) {
-        data.absenceRequests.filter { it.customerId == customer.id }
+    val custAbsences = remember(data.absenceRequests, customer) {
+        data.absenceRequests.filter {
+            it.customerId == customer.id &&
+                BillingCalculator.isFromCurrentMembership(customer, it.createdAt, it.startDate, it.billingMonth)
+        }
     }
-    val custPayments = remember(data.payments, customer.id) {
-        data.payments.filter { it.customerId == customer.id }
+    val custPayments = remember(data.payments, customer) {
+        data.payments.filter {
+            it.customerId == customer.id &&
+                BillingCalculator.isFromCurrentMembership(customer, it.createdAt, it.paymentDate, it.billingMonth)
+        }
     }
     val custNameChangeRequests = remember(data.nameChangeRequests, customer.id, customer.userId) {
         data.nameChangeRequestsForCustomer(customer)
@@ -188,7 +218,9 @@ fun AdminCustomerDetailScreen(
         custAbsences,
         data.billingCycles
     ) {
-        val custBills = data.billingCycles.filter { it.customerId == customer.id }
+        val custBills = data.billingCycles.filter {
+            it.customerId == customer.id && !BillingCalculator.isPreReactivationBillingCycle(customer, it)
+        }
         val extra = (
             custPayments.map { it.billingMonth } +
                 custEntries.map { it.billingMonth } +
@@ -319,11 +351,18 @@ fun AdminCustomerDetailScreen(
                                 contentDescription = tr("Back", "পেছনে যান", isBangla)
                             )
                         }
-                        CustomerAvatar(
-                            name = customer.fullName,
-                            imageUrl = customer.profileImageUrl,
-                            size = 48.dp
-                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { showPhotoViewer = true }
+                                .testTag("customer_detail_avatar_button")
+                        ) {
+                            CustomerAvatar(
+                                name = customer.fullName,
+                                imageUrl = customer.profileImageUrl,
+                                size = 48.dp
+                            )
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = customer.fullName,
@@ -469,9 +508,58 @@ fun AdminCustomerDetailScreen(
                                                 showCloseMembershipDialog = true
                                             }
                                         )
+                                    } else {
+                                        DropdownMenuItem(
+                                            text = { Text(tr("Reactivate Membership", "সদস্যপদ পুনরায় চালু করুন", isBangla)) },
+                                            onClick = {
+                                                showMoreMenu = false
+                                                showReactivateConfirmDialog = true
+                                            },
+                                            modifier = Modifier.testTag("customer_detail_reactivate_menu_item")
+                                        )
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (customer.status == "closed") {
+            item {
+                MessCard(
+                    containerColor = WarningLight.copy(alpha = 0.55f),
+                    borderColor = SemanticWarning.copy(alpha = 0.55f),
+                    modifier = Modifier.testTag("customer_detail_closed_banner")
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = tr("Membership Closed", "সদস্যপদ বন্ধ রয়েছে", isBangla),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = SemanticWarning
+                        )
+                        Text(
+                            text = tr(
+                                "Past records are preserved. Reactivating resets this member to Day 1 onboarding with zero carryover.",
+                                "পূর্বের সকল হিসাব সংরক্ষিত থাকবে। পুনরায় চালু করলে শূন্য ব্যালেন্স নিয়ে নতুনভাবে শুরু হবে।",
+                                isBangla
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = { showReactivateConfirmDialog = true },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("customer_detail_reactivate_button")
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(tr("Reactivate Membership", "সদস্যপদ পুনরায় চালু করুন", isBangla))
                         }
                     }
                 }
@@ -518,8 +606,8 @@ fun AdminCustomerDetailScreen(
                 if (!isDetailAllTime && selectedDetailMonth < data.currentReferenceMonth) {
                     Spacer(modifier = Modifier.height(8.dp))
                     MessCard(
-                        containerColor = InfoLight.copy(alpha = 0.35f),
-                        borderColor = SemanticInfo.copy(alpha = 0.4f),
+                        containerColor = InfoLight,
+                        borderColor = SemanticInfo.copy(alpha = 0.55f),
                         modifier = Modifier.testTag("customer_detail_historical_period_banner")
                     ) {
                         Text(
@@ -561,12 +649,12 @@ fun AdminCustomerDetailScreen(
                 breakdownDays.isNotEmpty() -> "${breakdownDays.first().displayDate} → ${breakdownDays.last().displayDate}"
                 else -> BillingCalculator.formatMonthLabel(selectedDetailMonth, isBangla)
             }
-            val divisor = billSummary.daysInMonth ?: data.settings.defaultDaysInMonth.toInt()
+            val divisor = billSummary.daysInMonth ?: BillingCalculator.MONTHLY_PACKAGE_DIVISOR
             val approvedAbs = billSummary.eligibleAbsenceDays
             val nonDeductibleAbs = billSummary.nonDeductibleAbsenceDays
 
             MessCard(
-                containerColor = if (displayAdvance > 0L) EmeraldLight.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surface
+                containerColor = if (displayAdvance > 0L) EmeraldLight else MaterialTheme.colorScheme.surface
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -766,8 +854,8 @@ fun AdminCustomerDetailScreen(
         // Isolated Security Deposit Card
         item {
             MessCard(
-                containerColor = InfoLight.copy(alpha = 0.45f),
-                borderColor = SemanticInfo.copy(alpha = 0.35f)
+                containerColor = InfoLight,
+                borderColor = SemanticInfo.copy(alpha = 0.45f)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -811,6 +899,74 @@ fun AdminCustomerDetailScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                val depositPaymentsHistory = remember(custPayments) {
+                    custPayments
+                        .filter { it.paymentType.equals("security_deposit", ignoreCase = true) }
+                        .sortedWith(
+                            compareByDescending<PaymentRecord> { it.paymentDate }
+                                .thenByDescending { it.createdAt?.seconds ?: 0L }
+                        )
+                }
+                if (depositPaymentsHistory.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = tr("Deposit History", "জামানতের ইতিহাস", isBangla),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        depositPaymentsHistory.forEach { pay ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_deposit_history_${pay.id}"),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${BillingCalculator.formatBdt(pay.amountPoisha)} · ${MessLabels.paymentMethod(pay.paymentMethod, isBangla)}",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append(BillingCalculator.formatDisplayDate(pay.paymentDate))
+                                            pay.displaySenderOrRef()?.let { append(" · $it") }
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                StatusBadge(status = pay.status, isBangla = isBangla)
+                            }
+                        }
+                    }
+                }
+                val depositRefundsHistory = remember(data.refunds, customer.id) {
+                    data.refunds
+                        .filter { it.customerId == customer.id && it.refundType == "security_deposit" }
+                        .sortedByDescending { it.refundDate }
+                }
+                if (depositRefundsHistory.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = tr("Refund History", "ফেরতের ইতিহাস", isBangla),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    depositRefundsHistory.forEach { ref ->
+                        Text(
+                            text = "• ${BillingCalculator.formatDisplayDate(ref.refundDate)}: ${BillingCalculator.formatBdt(ref.amountPoisha)} (${MessLabels.paymentMethod(ref.refundMethod, isBangla)})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -962,7 +1118,10 @@ fun AdminCustomerDetailScreen(
                 } else {
                     items(scopedDailyBills, key = { it.id }) { bill ->
                         val isBillMonthLocked = data.billingCycles.any {
-                            it.customerId == customer.id && it.billingMonth == bill.billingMonth && it.locked
+                            it.customerId == customer.id &&
+                                it.billingMonth == bill.billingMonth &&
+                                !BillingCalculator.isPreReactivationBillingCycle(customer, it) &&
+                                it.locked
                         }
                         DailyBillEntryCard(
                             bill = bill,
@@ -1059,8 +1218,8 @@ fun AdminCustomerDetailScreen(
                     items(scopedPayments, key = { it.id }) { p ->
                         val isDeposit = !BillingCalculator.isFoodBillPayment(p)
                         MessCard(
-                            containerColor = if (isDeposit) InfoLight.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surface,
-                            borderColor = if (isDeposit) SemanticInfo.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline
+                            containerColor = if (isDeposit) InfoLight else MaterialTheme.colorScheme.surface,
+                            borderColor = if (isDeposit) SemanticInfo.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1122,7 +1281,8 @@ fun AdminCustomerDetailScreen(
                                     OutlinedButton(
                                         onClick = { viewModel?.verifyOrRejectPayment(p, false) },
                                         enabled = !isBusy,
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                                        colors = messDangerOutlinedButtonColors(),
+                                        border = messDangerOutlinedBorder(enabled = !isBusy),
                                         modifier = Modifier.weight(1f)
                                     ) { Text(tr("Reject", "বাতিল", isBangla)) }
                                     Button(
@@ -1189,7 +1349,8 @@ fun AdminCustomerDetailScreen(
                                     OutlinedButton(
                                         onClick = { viewModel?.reviewAbsenceRequest(a, false, data.settings, data.customers, data.packages) },
                                         enabled = !isBusy,
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                                        colors = messDangerOutlinedButtonColors(),
+                                        border = messDangerOutlinedBorder(enabled = !isBusy),
                                         modifier = Modifier.weight(1f)
                                     ) { Text(tr("Reject", "বাতিল", isBangla)) }
                                     Button(
@@ -1227,7 +1388,7 @@ fun AdminCustomerDetailScreen(
                     if (custNameChangeRequests.isNotEmpty()) {
                         item {
                             SectionHeader(
-                                title = tr("Name Change Requests", "নাম পরিবর্তনের আবেদন", isBangla)
+                                title = tr("Name & Phone Change Requests", "নাম ও নম্বর পরিবর্তনের আবেদন", isBangla)
                             )
                         }
                         items(custNameChangeRequests, key = { "ncr_${it.id}" }) { req ->
@@ -1239,12 +1400,21 @@ fun AdminCustomerDetailScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "${req.currentName} → ${req.requestedName}",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        if (req.hasNameChange() || !req.hasPhoneChange()) {
+                                            Text(
+                                                text = "${tr("Name", "নাম", isBangla)}: ${req.currentName} → ${req.requestedName}",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        if (req.hasPhoneChange()) {
+                                            Text(
+                                                text = "${tr("Phone", "মোবাইল", isBangla)}: ${req.currentPhone.orEmpty().ifBlank { "—" }} → ${req.requestedPhone.orEmpty()}",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                         if (!req.reason.isNullOrBlank()) {
                                             Text(
                                                 text = req.reason,
@@ -1280,7 +1450,8 @@ fun AdminCustomerDetailScreen(
                                         OutlinedButton(
                                             onClick = { rejectingNameChange = req },
                                             enabled = !isBusy,
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                                            colors = messDangerOutlinedButtonColors(),
+                                            border = messDangerOutlinedBorder(enabled = !isBusy),
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .testTag("reject_name_change_${req.id}")
@@ -1309,8 +1480,8 @@ fun AdminCustomerDetailScreen(
                         items(pendingPaymentsAll, key = { "req_pay_${it.id}" }) { p ->
                             val isDeposit = !BillingCalculator.isFoodBillPayment(p)
                             MessCard(
-                                containerColor = if (isDeposit) InfoLight.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surface,
-                                borderColor = if (isDeposit) SemanticInfo.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline
+                                containerColor = if (isDeposit) InfoLight else MaterialTheme.colorScheme.surface,
+                                borderColor = if (isDeposit) SemanticInfo.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1345,7 +1516,8 @@ fun AdminCustomerDetailScreen(
                                     OutlinedButton(
                                         onClick = { viewModel?.verifyOrRejectPayment(p, false) },
                                         enabled = !isBusy,
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                                        colors = messDangerOutlinedButtonColors(),
+                                        border = messDangerOutlinedBorder(enabled = !isBusy),
                                         modifier = Modifier.weight(1f)
                                     ) { Text(tr("Reject", "বাতিল", isBangla)) }
                                     Button(
@@ -1384,7 +1556,8 @@ fun AdminCustomerDetailScreen(
                                     OutlinedButton(
                                         onClick = { viewModel?.reviewAbsenceRequest(a, false, data.settings, data.customers, data.packages) },
                                         enabled = !isBusy,
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                                        colors = messDangerOutlinedButtonColors(),
+                                        border = messDangerOutlinedBorder(enabled = !isBusy),
                                         modifier = Modifier.weight(1f)
                                     ) { Text(tr("Reject", "বাতিল", isBangla)) }
                                     Button(
@@ -1440,7 +1613,8 @@ fun AdminCustomerDetailScreen(
                                             )
                                         },
                                         enabled = !isBusy,
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                                        colors = messDangerOutlinedButtonColors(),
+                                        border = messDangerOutlinedBorder(enabled = !isBusy),
                                         modifier = Modifier.weight(1f)
                                     ) { Text(tr("Reject", "বাতিল", isBangla)) }
                                     Button(
@@ -1582,7 +1756,10 @@ fun AdminCustomerDetailScreen(
 
     viewingDailyBill?.let { detailBill ->
         val isBillMonthLocked = data.billingCycles.any {
-            it.customerId == customer.id && it.billingMonth == detailBill.billingMonth && it.locked
+            it.customerId == customer.id &&
+                it.billingMonth == detailBill.billingMonth &&
+                !BillingCalculator.isPreReactivationBillingCycle(customer, it) &&
+                it.locked
         }
         DailyBillDetailDialog(
             bill = detailBill,
@@ -1695,7 +1872,7 @@ fun AdminCustomerDetailScreen(
                         }
                     },
                     enabled = !isBusy,
-                    colors = ButtonDefaults.buttonColors(containerColor = SemanticDanger),
+                    colors = messDangerButtonColors(),
                     modifier = Modifier.testTag("confirm_detail_delete_extra_button")
                 ) {
                     Text(tr("Delete", "মুছুন", isBangla))
@@ -1842,7 +2019,7 @@ fun AdminCustomerDetailScreen(
                         }
                     },
                     enabled = !isBusy,
-                    colors = ButtonDefaults.buttonColors(containerColor = SemanticDanger)
+                    colors = messDangerButtonColors()
                 ) { Text(tr("Reject", "বাতিল", isBangla)) }
             },
             dismissButton = {
@@ -1926,6 +2103,100 @@ fun AdminCustomerDetailScreen(
                     idempotencyToken = token
                 ) {
                     showCloseMembershipDialog = false
+                }
+            }
+        )
+    }
+
+    if (showPhotoViewer) {
+        Dialog(
+            onDismissRequest = { showPhotoViewer = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.92f))
+                    .clickable { showPhotoViewer = false }
+                    .testTag("customer_photo_viewer_dialog"),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!customer.profileImageUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = customer.profileImageUrl,
+                        contentDescription = customer.fullName,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp)
+                            .clickable(enabled = false) {}
+                    )
+                } else {
+                    CustomerAvatar(
+                        name = customer.fullName,
+                        imageUrl = null,
+                        size = 180.dp
+                    )
+                }
+                IconButton(
+                    onClick = { showPhotoViewer = false },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp)
+                        .size(48.dp)
+                        .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                        .testTag("customer_photo_viewer_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = tr("Close photo viewer", "বন্ধ করুন", isBangla),
+                        tint = Color.White
+                    )
+                }
+                Text(
+                    text = customer.fullName,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(24.dp)
+                )
+            }
+        }
+    }
+
+    if (showReactivateConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) showReactivateConfirmDialog = false },
+            title = { Text(tr("Reactivate Membership?", "সদস্যপদ পুনরায় চালু করবেন?", isBangla)) },
+            text = {
+                Text(
+                    tr(
+                        "${customer.fullName} will start fresh from Day 1 with zero carryover. They will choose a billing type, submit a new security deposit, and select a new meal start date. All past bills and payments remain archived.",
+                        "${customer.fullName} শূন্য ব্যালেন্স নিয়ে নতুনভাবে (Day 1) শুরু করবেন। তাকে বিলিং ধরন নির্বাচন, নতুন জামানত জমা ও নতুন খাবার শুরুর তারিখ নির্ধারণ করতে হবে। পূর্বের সকল বিল ও পেমেন্ট ইতিহাস সংরক্ষিত থাকবে।",
+                        isBangla
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel?.reactivateMembershipFreshStart(customer) {
+                            showReactivateConfirmDialog = false
+                        }
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.testTag("confirm_reactivate_membership_button")
+                ) {
+                    Text(tr("Reactivate", "পুনরায় চালু করুন", isBangla))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showReactivateConfirmDialog = false },
+                    enabled = !isBusy
+                ) {
+                    Text(tr("Cancel", "বাতিল", isBangla))
                 }
             }
         )

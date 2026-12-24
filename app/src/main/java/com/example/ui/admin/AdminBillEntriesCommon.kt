@@ -41,6 +41,8 @@ import com.example.data.model.DailyBillLineItem
 import com.example.data.model.ExtraFoodEntry
 import com.example.ui.components.MessCard
 import com.example.ui.components.StatusBadge
+import com.example.ui.components.messDangerOutlinedBorder
+import com.example.ui.components.messDangerOutlinedButtonColors
 import com.example.ui.theme.EmeraldLight
 import com.example.ui.theme.InfoLight
 import com.example.ui.theme.SemanticDanger
@@ -672,7 +674,8 @@ fun ExtraFoodEntryDetailCard(
                 OutlinedButton(
                     onClick = onReject,
                     enabled = !isBusy,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                    colors = messDangerOutlinedButtonColors(),
+                    border = messDangerOutlinedBorder(enabled = !isBusy),
                     modifier = Modifier.weight(1f)
                 ) { Text(tr("Reject", "বাতিল", isBangla)) }
                 Button(
@@ -696,8 +699,8 @@ fun BillEntriesSummaryCard(
     subtitleExtra: String? = null
 ) {
     MessCard(
-        containerColor = InfoLight.copy(alpha = 0.45f),
-        borderColor = SemanticInfo.copy(alpha = 0.35f),
+        containerColor = InfoLight,
+        borderColor = SemanticInfo.copy(alpha = 0.45f),
         modifier = Modifier
             .fillMaxWidth()
             .testTag(testTag)

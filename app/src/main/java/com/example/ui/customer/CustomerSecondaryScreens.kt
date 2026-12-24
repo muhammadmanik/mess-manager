@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,9 +26,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Share
@@ -38,7 +35,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,7 +47,6 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -63,14 +58,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.outlined.Delete
 import com.example.ui.admin.BillEntryDateHeaderRow
 import com.example.ui.admin.buildDescendingDatesForPeriod
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -78,6 +71,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -101,8 +96,13 @@ import com.example.ui.components.IsoDatePickerField
 import com.example.ui.components.MessCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusBadge
+import com.example.ui.components.messDangerOutlinedBorder
+import com.example.ui.components.messDangerOutlinedButtonColors
+import com.example.ui.components.messFilterChipBorder
+import com.example.ui.components.messFilterChipColors
+import com.example.ui.components.messOutlinedTextFieldColors
+import com.example.ui.theme.SurfaceSecondary
 import com.example.ui.theme.EmeraldBg
-import com.example.ui.theme.EmeraldLight
 import com.example.ui.theme.InfoLight
 import com.example.ui.theme.SemanticDanger
 import com.example.ui.theme.SemanticInfo
@@ -389,7 +389,7 @@ fun CustomerBillsScreen(
                             amount = BillingCalculator.formatBdt(bill.packagePricePoisha)
                         )
                         if (summary != null) {
-                            val effectiveDivisor = summary.daysInMonth ?: data.settings.defaultDaysInMonth.toInt()
+                            val effectiveDivisor = summary.daysInMonth ?: BillingCalculator.MONTHLY_PACKAGE_DIVISOR
                             BillLineRow(
                                 label = if (bill.closureBill && bill.serviceDays != null && bill.daysInMonth != null) {
                                     tr(
@@ -537,7 +537,7 @@ fun CustomerBillsScreen(
                                     } else {
                                         appendLine("Package: ${bill.packageName}")
                                         if (summary != null) {
-                                            appendLine("Eligible Billing Days: ${summary.eligibleBillingDays}/${summary.daysInMonth ?: data.settings.defaultDaysInMonth}")
+                                            appendLine("Eligible Billing Days: ${summary.eligibleBillingDays}/${summary.daysInMonth ?: BillingCalculator.MONTHLY_PACKAGE_DIVISOR}")
                                             appendLine("Accrued Package Fee: ${BillingCalculator.formatBdt(summary.adjustedPackageBillPoisha)}")
                                         } else {
                                             appendLine("Package Fee: ${BillingCalculator.formatBdt(bill.packagePricePoisha)}")
@@ -582,10 +582,14 @@ fun CustomerBillsScreen(
         }
 
         item {
+            val depositPayments = remember(data.payments) {
+                data.payments.filter { it.paymentType.equals("security_deposit", ignoreCase = true) }
+            }
             SecurityDepositSummaryCard(
                 customer = customer,
                 securityDeposit = data.securityDeposit,
                 refunds = data.refunds,
+                depositPayments = depositPayments,
                 isBangla = isBangla,
                 onAddDepositClick = if (!readOnly) onAddDepositClick else null
             )
@@ -641,7 +645,7 @@ fun CustomerBillsScreen(
                 items(scopedEntries, key = { it.id }) { e ->
                     val isBilled = e.status in BillingCalculator.BILLED_EXTRA_FOOD_STATUSES
                     MessCard(
-                        containerColor = if (isBilled) MaterialTheme.colorScheme.surface else EmeraldBg.copy(alpha = 0.25f)
+                        containerColor = if (isBilled) MaterialTheme.colorScheme.surface else SurfaceSecondary
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1087,7 +1091,7 @@ fun CustomerHistoryScreen(
                             items(visiblePayments, key = { it.id }) { p ->
                                 val isDeposit = p.paymentType == "security_deposit"
                                 MessCard(
-                                    containerColor = if (isDeposit) InfoLight.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surface
+                                    containerColor = if (isDeposit) InfoLight else MaterialTheme.colorScheme.surface
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1203,12 +1207,14 @@ fun CustomerProfileScreen(
     onUpdateContact: (String, String, () -> Unit) -> Unit,
     onUpdateProfilePhoto: ((Uri, () -> Unit) -> Unit)? = null,
     onChangePhoneNumber: ((String, String, () -> Unit) -> Unit)? = null,
+    onRequestPhoneChange: ((String, () -> Unit) -> Unit)? = null,
     onAddDepositClick: (() -> Unit)? = null,
-    onRequestNameChange: ((String, String?, () -> Unit) -> Unit)? = null,
     onExitAdminPreview: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val authUser = remember { Firebase.auth.currentUser }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val registeredPhone = remember(authUser) {
         PhoneUtils.extractPhoneFromInternalEmail(authUser?.email)
     }
@@ -1220,8 +1226,7 @@ fun CustomerProfileScreen(
     var pendingPhotoUri by remember(customer.profileImageUrl) { mutableStateOf<Uri?>(null) }
     var showChangePhoneDialog by remember { mutableStateOf(false) }
     var showPaymentAccountsDialog by remember { mutableStateOf(false) }
-    var showNameChangeDialog by remember { mutableStateOf(false) }
-    val pendingNameRequest = remember(data.nameChangeRequests) {
+    val pendingProfileRequest = remember(data.nameChangeRequests) {
         data.nameChangeRequests.firstOrNull { it.status.equals("pending", ignoreCase = true) }
     }
 
@@ -1287,30 +1292,36 @@ fun CustomerProfileScreen(
                                     )
                                 }
                             }
-                            if (!readOnly && onRequestNameChange != null) {
-                                IconButton(
-                                    onClick = { showNameChangeDialog = true },
-                                    modifier = Modifier.testTag("profile_request_name_change_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Edit,
-                                        contentDescription = tr("Request name change", "নাম পরিবর্তনের অনুরোধ", isBangla),
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
+                        }
+                        if (pendingProfileRequest != null) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            val pendingLabel = buildString {
+                                if (pendingProfileRequest.hasNameChange()) {
+                                    append(tr("Name: ${pendingProfileRequest.requestedName}", "নাম: ${pendingProfileRequest.requestedName}", isBangla))
+                                }
+                                if (pendingProfileRequest.hasPhoneChange()) {
+                                    if (isNotEmpty()) append(" · ")
+                                    append(tr("Phone: ${pendingProfileRequest.requestedPhone}", "নম্বর: ${pendingProfileRequest.requestedPhone}", isBangla))
                                 }
                             }
-                        }
-                        if (pendingNameRequest != null) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = tr(
-                                    "Name change pending: ${pendingNameRequest.requestedName}",
-                                    "নাম পরিবর্তন প্রক্রিয়াধীন: ${pendingNameRequest.requestedName}",
-                                    isBangla
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SemanticWarning
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = WarningLight,
+                                border = BorderStroke(1.dp, SemanticWarning.copy(alpha = 0.55f)),
+                                modifier = Modifier.testTag("profile_pending_approval_badge")
+                            ) {
+                                Text(
+                                    text = tr(
+                                        "Pending Approval${if (pendingLabel.isNotBlank()) " · $pendingLabel" else ""}",
+                                        "অনুমোদন অপেক্ষমাণ${if (pendingLabel.isNotBlank()) " · $pendingLabel" else ""}",
+                                        isBangla
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = SemanticWarning,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
                         }
                         if (customer.phone.isNotBlank()) {
                             Text(
@@ -1475,10 +1486,14 @@ fun CustomerProfileScreen(
             }
         }
         item {
+            val depositPayments = remember(data.payments) {
+                data.payments.filter { it.paymentType.equals("security_deposit", ignoreCase = true) }
+            }
             SecurityDepositSummaryCard(
                 customer = customer,
                 securityDeposit = data.securityDeposit,
                 refunds = data.refunds,
+                depositPayments = depositPayments,
                 isBangla = isBangla,
                 onAddDepositClick = if (!readOnly) onAddDepositClick else null
             )
@@ -1521,21 +1536,83 @@ fun CustomerProfileScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (!readOnly && isPhonePasswordAccount && onChangePhoneNumber != null) {
+                if (!readOnly && isPhonePasswordAccount && (onRequestPhoneChange != null || onChangePhoneNumber != null)) {
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(
-                        onClick = { showChangePhoneDialog = true },
-                        modifier = Modifier.fillMaxWidth().testTag("change_phone_number_button")
+                        onClick = {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            showChangePhoneDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("change_phone_number_button")
                     ) {
                         Text(tr("Change Mobile Number", "মোবাইল নম্বর পরিবর্তন করুন", isBangla))
                     }
                 }
+                if (pendingProfileRequest != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = WarningLight.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, SemanticWarning.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("personal_details_pending_approval_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = tr("Pending Approval", "অ্যাডমিনের অনুমোদনের অপেক্ষায়", isBangla),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SemanticWarning
+                            )
+                            if (pendingProfileRequest.hasNameChange()) {
+                                Text(
+                                    text = tr(
+                                        "Requested Name: ${pendingProfileRequest.requestedName}",
+                                        "প্রস্তাবিত নাম: ${pendingProfileRequest.requestedName}",
+                                        isBangla
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            if (pendingProfileRequest.hasPhoneChange()) {
+                                Text(
+                                    text = tr(
+                                        "Requested Phone: ${pendingProfileRequest.requestedPhone}",
+                                        "প্রস্তাবিত নম্বর: ${pendingProfileRequest.requestedPhone}",
+                                        isBangla
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
                 if (!readOnly) {
                     Spacer(modifier = Modifier.height(12.dp))
+                    val targetPhone = (registeredPhone ?: phone).trim()
+                    val hasChanges = name.trim() != customer.fullName.trim() ||
+                        (!isPhonePasswordAccount && phone.trim() != customer.phone.trim())
                     Button(
-                        onClick = { onUpdateContact(name, registeredPhone ?: phone) {} },
-                        enabled = !isSubmitting && name.isNotBlank() && (registeredPhone ?: phone).length >= 4,
-                        modifier = Modifier.fillMaxWidth().height(46.dp)
+                        onClick = {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            onUpdateContact(name.trim(), targetPhone) {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                            }
+                        },
+                        enabled = !isSubmitting && name.trim().length >= 2 && targetPhone.length >= 4 && hasChanges,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("profile_save_changes_button")
                     ) {
                         if (isSubmitting) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
                         else Text(tr("Save Changes", "পরিবর্তন সংরক্ষণ করুন", isBangla))
@@ -1558,12 +1635,16 @@ fun CustomerProfileScreen(
                         FilterChip(
                             selected = !isBangla,
                             onClick = { onToggleLanguage(false) },
-                            label = { Text("English") }
+                            label = { Text("English") },
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = true, selected = !isBangla)
                         )
                         FilterChip(
                             selected = isBangla,
                             onClick = { onToggleLanguage(true) },
-                            label = { Text("বাংলা") }
+                            label = { Text("বাংলা") },
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = true, selected = isBangla)
                         )
                     }
                 }
@@ -1593,7 +1674,8 @@ fun CustomerProfileScreen(
         item {
             OutlinedButton(
                 onClick = onSignOut,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = SemanticDanger),
+                colors = messDangerOutlinedButtonColors(),
+                border = messDangerOutlinedBorder(true),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
@@ -1605,15 +1687,32 @@ fun CustomerProfileScreen(
     }
 
     if (showChangePhoneDialog) {
+        val requestOnlyMode = onRequestPhoneChange != null
         ChangePhoneNumberDialog(
             currentPhone = customer.phone.ifBlank { registeredPhone ?: "" },
             isBangla = isBangla,
             isSubmitting = isSubmitting,
-            onDismiss = { showChangePhoneDialog = false },
+            requirePassword = !requestOnlyMode,
+            onDismiss = {
+                focusManager.clearFocus()
+                keyboardController?.hide()
+                showChangePhoneDialog = false
+            },
             onSubmit = { pwd, newP ->
-                onChangePhoneNumber?.invoke(pwd, newP) {
-                    phone = newP
-                    showChangePhoneDialog = false
+                focusManager.clearFocus()
+                keyboardController?.hide()
+                if (requestOnlyMode) {
+                    onRequestPhoneChange.invoke(newP) {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                        showChangePhoneDialog = false
+                    }
+                } else {
+                    onChangePhoneNumber?.invoke(pwd, newP) {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                        showChangePhoneDialog = false
+                    }
                 }
             }
         )
@@ -1626,116 +1725,6 @@ fun CustomerProfileScreen(
             onDismiss = { showPaymentAccountsDialog = false }
         )
     }
-
-    if (showNameChangeDialog) {
-        RequestNameChangeDialog(
-            currentName = customer.fullName,
-            isBangla = isBangla,
-            isSubmitting = isSubmitting,
-            onDismiss = { showNameChangeDialog = false },
-            onSubmit = { requestedName, reason ->
-                onRequestNameChange?.invoke(requestedName, reason) {
-                    showNameChangeDialog = false
-                }
-            }
-        )
-    }
-}
-
-@Composable
-fun RequestNameChangeDialog(
-    currentName: String,
-    isBangla: Boolean,
-    isSubmitting: Boolean,
-    onDismiss: () -> Unit,
-    onSubmit: (requestedName: String, reason: String?) -> Unit
-) {
-    var requestedName by remember { mutableStateOf("") }
-    var reason by remember { mutableStateOf("") }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = { if (!isSubmitting) onDismiss() },
-        title = {
-            Text(tr("Request Name Change", "নাম পরিবর্তনের অনুরোধ", isBangla))
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = tr(
-                        "Current name: $currentName. Admin must approve before it updates.",
-                        "বর্তমান নাম: $currentName। অ্যাডমিন অনুমোদনের পর নাম পরিবর্তন হবে।",
-                        isBangla
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = requestedName,
-                    onValueChange = {
-                        requestedName = it
-                        errorMsg = null
-                    },
-                    label = { Text(tr("New Full Name", "নতুন পূর্ণ নাম", isBangla)) },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("name_change_requested_input")
-                )
-                OutlinedTextField(
-                    value = reason,
-                    onValueChange = { reason = it },
-                    label = { Text(tr("Reason (optional)", "কারণ (ঐচ্ছিক)", isBangla)) },
-                    maxLines = 3,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("name_change_reason_input")
-                )
-                if (errorMsg != null) {
-                    Text(
-                        text = errorMsg.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val trimmed = requestedName.trim()
-                    when {
-                        trimmed.length < 2 -> {
-                            errorMsg = tr("Enter at least 2 characters.", "কমপক্ষে ২ অক্ষর লিখুন।", isBangla)
-                        }
-                        trimmed == currentName.trim() -> {
-                            errorMsg = tr("Enter a different name from your current name.", "বর্তমান নামের চেয়ে ভিন্ন একটি নাম দিন।", isBangla)
-                        }
-                        else -> {
-                            onSubmit(trimmed, reason.trim().takeIf { it.isNotEmpty() })
-                        }
-                    }
-                },
-                enabled = !isSubmitting,
-                modifier = Modifier.testTag("name_change_submit_button")
-            ) {
-                if (isSubmitting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                } else {
-                    Text(tr("Send Request", "অনুরোধ পাঠান", isBangla))
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !isSubmitting) {
-                Text(tr("Cancel", "বাতিল", isBangla))
-            }
-        }
-    )
 }
 
 @Composable
@@ -1826,8 +1815,9 @@ fun PaymentNumbersReadOnlyList(
         )
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier.fillMaxWidth().testTag("payment_info_bank")
         ) {
             Row(
@@ -1907,8 +1897,9 @@ private fun PaymentAccountReadOnlyRow(
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier.fillMaxWidth().testTag(tag)
     ) {
         Row(
@@ -1961,12 +1952,15 @@ fun ChangePhoneNumberDialog(
     currentPhone: String,
     isBangla: Boolean,
     isSubmitting: Boolean,
+    requirePassword: Boolean = true,
     onDismiss: () -> Unit,
     onSubmit: (currentPassword: String, newPhone: String) -> Unit
 ) {
     var newPhone by remember { mutableStateOf("") }
     var currentPassword by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1978,6 +1972,17 @@ fun ChangePhoneNumberDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (!requirePassword) {
+                    Text(
+                        text = tr(
+                            "Your request will be sent to Admin for approval before updating your number.",
+                            "অ্যাডমিন অনুমোদনের পর আপনার মোবাইল নম্বর আপডেট হবে।",
+                            isBangla
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SemanticWarning
+                    )
+                }
                 OutlinedTextField(
                     value = newPhone,
                     onValueChange = {
@@ -1990,18 +1995,20 @@ fun ChangePhoneNumberDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     modifier = Modifier.fillMaxWidth().testTag("new_phone_input")
                 )
-                OutlinedTextField(
-                    value = currentPassword,
-                    onValueChange = {
-                        currentPassword = it
-                        errorMsg = null
-                    },
-                    label = { Text(tr("Current Password", "বর্তমান পাসওয়ার্ড", isBangla)) },
-                    singleLine = true,
-                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    modifier = Modifier.fillMaxWidth().testTag("current_password_input")
-                )
+                if (requirePassword) {
+                    OutlinedTextField(
+                        value = currentPassword,
+                        onValueChange = {
+                            currentPassword = it
+                            errorMsg = null
+                        },
+                        label = { Text(tr("Current Password", "বর্তমান পাসওয়ার্ড", isBangla)) },
+                        singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth().testTag("current_password_input")
+                    )
+                }
                 if (errorMsg != null) {
                     Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
@@ -2013,9 +2020,13 @@ fun ChangePhoneNumberDialog(
                     val formatted = PhoneUtils.formatBangladeshPhoneNumber(newPhone.trim())
                     if (formatted == null) {
                         errorMsg = tr("Please enter a valid 11-digit phone number.", "সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন।", isBangla)
-                    } else if (currentPassword.isBlank()) {
+                    } else if (formatted == currentPhone.trim()) {
+                        errorMsg = tr("Enter a number different from your current number.", "বর্তমান নম্বরের চেয়ে ভিন্ন একটি নম্বর দিন।", isBangla)
+                    } else if (requirePassword && currentPassword.isBlank()) {
                         errorMsg = tr("Password is required.", "পাসওয়ার্ড আবশ্যক।", isBangla)
                     } else {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
                         onSubmit(currentPassword, formatted)
                     }
                 },
@@ -2025,7 +2036,13 @@ fun ChangePhoneNumberDialog(
                 if (isSubmitting) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
                 } else {
-                    Text(tr("Change Number", "নম্বর পরিবর্তন করুন", isBangla))
+                    Text(
+                        if (requirePassword) {
+                            tr("Change Number", "নম্বর পরিবর্তন করুন", isBangla)
+                        } else {
+                            tr("Submit Request", "অনুরোধ পাঠান", isBangla)
+                        }
+                    )
                 }
             }
         },
@@ -2338,6 +2355,7 @@ fun SubmitAbsenceDialog(
                     readOnly = true,
                     enabled = false,
                     label = { Text(tr("Vacation End Date (Auto-calculated)", "ছুটি শেষের তারিখ (স্বয়ংক্রিয়)", isBangla)) },
+                    colors = messOutlinedTextFieldColors(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("absence_end_date_display")
                 )
@@ -2352,12 +2370,16 @@ fun SubmitAbsenceDialog(
                     FilterChip(
                         selected = absenceType == "full_day",
                         onClick = { absenceType = "full_day" },
-                        label = { Text(tr("Full Day", "পূর্ণ দিন", isBangla)) }
+                        label = { Text(tr("Full Day", "পূর্ণ দিন", isBangla)) },
+                        colors = messFilterChipColors(),
+                        border = messFilterChipBorder(enabled = true, selected = absenceType == "full_day")
                     )
                     FilterChip(
                         selected = absenceType == "meal_wise",
                         onClick = { absenceType = "meal_wise" },
-                        label = { Text(tr("Meal-wise", "বেলা অনুযায়ী", isBangla)) }
+                        label = { Text(tr("Meal-wise", "বেলা অনুযায়ী", isBangla)) },
+                        colors = messFilterChipColors(),
+                        border = messFilterChipBorder(enabled = true, selected = absenceType == "meal_wise")
                     )
                 }
                 if (absenceType == "meal_wise") {
@@ -2457,6 +2479,8 @@ fun SubmitPaymentDialog(
                                 }
                             },
                             label = { Text(MessLabels.paymentMethod(m, isBangla)) },
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = true, selected = method == m),
                             modifier = Modifier.testTag("customer_payment_method_$m")
                         )
                     }
@@ -2466,7 +2490,9 @@ fun SubmitPaymentDialog(
                         FilterChip(
                             selected = paymentType == t,
                             onClick = { paymentType = t },
-                            label = { Text(t.replaceFirstChar { it.uppercase() }) }
+                            label = { Text(t.replaceFirstChar { it.uppercase() }) },
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = true, selected = paymentType == t)
                         )
                     }
                 }

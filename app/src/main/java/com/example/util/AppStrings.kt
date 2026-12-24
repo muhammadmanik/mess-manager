@@ -1,11 +1,5 @@
 package com.example.util
 
-import androidx.compose.runtime.compositionLocalOf
-
-val LocalIsBangla = compositionLocalOf { false }
-
-data class AppLabel(val en: String, val bn: String)
-
 fun tr(en: String, bn: String, isBangla: Boolean): String = if (isBangla) bn else en
 
 object MessLabels {

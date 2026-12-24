@@ -38,7 +38,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,11 +64,16 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.messFilterChipBorder
+import com.example.ui.components.messFilterChipColors
 import com.example.ui.theme.EmeraldBg
 import com.example.ui.theme.EmeraldLight
+import com.example.ui.theme.SurfaceElevated
+import com.example.ui.theme.TextDisabled
 import com.example.util.CountryCodeOption
 import com.example.util.PhoneUtils
 import com.example.util.tr
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
 @Composable
@@ -81,7 +85,8 @@ fun AuthScreen(
     onPrepareCustomerAuth: (fullName: String?, phone: String?) -> Unit = { _, _ -> },
     onPrepareAdminAuth: () -> Unit = {},
     onCustomerAuthSuccess: (fullName: String?, phone: String?) -> Unit,
-    onAdminAuthSuccess: () -> Unit
+    onAdminAuthSuccess: () -> Unit,
+    db: FirebaseFirestore? = null
 ) {
     val scope = rememberCoroutineScope()
 
@@ -140,7 +145,7 @@ fun AuthScreen(
         onPrepareCustomerAuth(null, e164)
         isSubmitting = true
         scope.launch {
-            val res = signInWithPhonePassword(e164, passwordInput, isBangla)
+            val res = signInWithPhonePassword(e164, passwordInput, isBangla, db = db)
             isSubmitting = false
             res.onSuccess {
                 passwordInput = ""
@@ -179,7 +184,7 @@ fun AuthScreen(
         onPrepareCustomerAuth(cleanName, e164)
         isSubmitting = true
         scope.launch {
-            val res = registerCustomerWithPhonePassword(cleanName, e164, passwordInput, isBangla)
+            val res = registerCustomerWithPhonePassword(cleanName, e164, passwordInput, isBangla, db = db)
             isSubmitting = false
             res.onSuccess {
                 passwordInput = ""
@@ -218,10 +223,8 @@ fun AuthScreen(
                     selected = !isBangla,
                     onClick = { onToggleLanguage(false) },
                     label = { Text("English") },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = EmeraldLight,
-                        selectedLabelColor = MaterialTheme.colorScheme.primary
-                    ),
+                    colors = messFilterChipColors(),
+                    border = messFilterChipBorder(enabled = true, selected = !isBangla),
                     modifier = Modifier.testTag("lang_en_chip")
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -229,10 +232,8 @@ fun AuthScreen(
                     selected = isBangla,
                     onClick = { onToggleLanguage(true) },
                     label = { Text("বাংলা") },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = EmeraldLight,
-                        selectedLabelColor = MaterialTheme.colorScheme.primary
-                    ),
+                    colors = messFilterChipColors(),
+                    border = messFilterChipBorder(enabled = true, selected = isBangla),
                     modifier = Modifier.testTag("lang_bn_chip")
                 )
             }
@@ -306,10 +307,8 @@ fun AuthScreen(
                                     textAlign = TextAlign.Center
                                 )
                             },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = EmeraldLight,
-                                selectedLabelColor = MaterialTheme.colorScheme.primary
-                            ),
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = !isSubmitting, selected = !isRegisterMode),
                             modifier = Modifier.weight(1f).testTag("customer_login_tab")
                         )
                         FilterChip(
@@ -327,10 +326,8 @@ fun AuthScreen(
                                     textAlign = TextAlign.Center
                                 )
                             },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = EmeraldLight,
-                                selectedLabelColor = MaterialTheme.colorScheme.primary
-                            ),
+                            colors = messFilterChipColors(),
+                            border = messFilterChipBorder(enabled = !isSubmitting, selected = isRegisterMode),
                             modifier = Modifier.weight(1f).testTag("customer_register_tab")
                         )
                     }
@@ -493,7 +490,9 @@ fun AuthScreen(
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            disabledContainerColor = SurfaceElevated,
+                            disabledContentColor = TextDisabled
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -658,20 +657,16 @@ private fun AdminLoginPage(
                         selected = !isBangla,
                         onClick = { onToggleLanguage(false) },
                         label = { Text("EN") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = EmeraldLight,
-                            selectedLabelColor = MaterialTheme.colorScheme.primary
-                        )
+                        colors = messFilterChipColors(),
+                        border = messFilterChipBorder(enabled = true, selected = !isBangla)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     FilterChip(
                         selected = isBangla,
                         onClick = { onToggleLanguage(true) },
                         label = { Text("বাংলা") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = EmeraldLight,
-                            selectedLabelColor = MaterialTheme.colorScheme.primary
-                        )
+                        colors = messFilterChipColors(),
+                        border = messFilterChipBorder(enabled = true, selected = isBangla)
                     )
                 }
             }
@@ -786,6 +781,8 @@ fun CountryCodePickerDialog(
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = if (isSelected) EmeraldLight else Color.Transparent,
+                        contentColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)) else null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
@@ -796,7 +793,11 @@ fun CountryCodePickerDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("${country.flag}  ${country.name}", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = "${country.flag}  ${country.name}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                             Text(
                                 text = country.dialCode,
                                 style = MaterialTheme.typography.labelLarge,

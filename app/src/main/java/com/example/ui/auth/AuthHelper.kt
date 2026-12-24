@@ -38,6 +38,8 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.example.ui.theme.SurfaceElevated
+import com.example.ui.theme.TextDisabled
 import com.example.util.PhoneUtils
 import com.example.util.tr
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -57,6 +59,7 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import com.google.firebase.auth.userProfileChangeRequest
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -110,7 +113,9 @@ fun GoogleSignInButton(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             colors = ButtonDefaults.outlinedButtonColors(
                 containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                disabledContainerColor = MaterialTheme.colorScheme.surface,
+                disabledContentColor = TextDisabled
             ),
             modifier = modifier
                 .fillMaxWidth()
@@ -126,7 +131,9 @@ fun GoogleSignInButton(
             shape = RoundedCornerShape(10.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                disabledContainerColor = SurfaceElevated,
+                disabledContentColor = TextDisabled
             ),
             modifier = modifier
                 .fillMaxWidth()
@@ -260,11 +267,75 @@ fun validateRegistrationPassword(
     return null
 }
 
+sealed interface PhoneLoginResolution {
+    data class Proceed(val authEmail: String) : PhoneLoginResolution
+    data object DeactivatedPhone : PhoneLoginResolution
+}
+
+internal enum class PhoneRegistrationCheck {
+    ALLOWED,
+    ALREADY_REGISTERED,
+    TOMBSTONED_CONFLICT
+}
+
+internal fun resolvePhoneRegistrationEligibility(
+    docExists: Boolean,
+    isActive: Boolean?
+): PhoneRegistrationCheck {
+    if (!docExists) return PhoneRegistrationCheck.ALLOWED
+    return if (isActive == false) {
+        PhoneRegistrationCheck.TOMBSTONED_CONFLICT
+    } else {
+        PhoneRegistrationCheck.ALREADY_REGISTERED
+    }
+}
+
+internal fun mapPhoneLookupError(e: Exception, isBangla: Boolean): String {
+    return if (e is FirebaseNetworkException) {
+        tr(
+            "Network error while verifying your phone number. Please check your internet connection and try again.",
+            "মোবাইল নম্বর যাচাই করার সময় নেটওয়ার্ক সমস্যা হয়েছে। অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।",
+            isBangla
+        )
+    } else {
+        e.localizedMessage?.takeIf { it.isNotBlank() }?.let {
+            tr(
+                "Could not verify phone number right now. Please try again.",
+                "এই মুহূর্তে মোবাইল নম্বর যাচাই করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।",
+                isBangla
+            )
+        } ?: tr(
+            "Could not verify phone number right now. Please try again.",
+            "এই মুহূর্তে মোবাইল নম্বর যাচাই করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।",
+            isBangla
+        )
+    }
+}
+
+internal fun resolvePhoneLoginTarget(
+    docExists: Boolean,
+    isActive: Boolean?,
+    storedAuthEmail: String?,
+    fallbackInternalEmail: String
+): PhoneLoginResolution {
+    if (!docExists) {
+        return PhoneLoginResolution.Proceed(fallbackInternalEmail)
+    }
+    if (isActive == false) {
+        return PhoneLoginResolution.DeactivatedPhone
+    }
+    val resolvedEmail = storedAuthEmail?.trim()
+        ?.takeIf { PhoneUtils.isInternalPhoneEmail(it) }
+        ?: fallbackInternalEmail
+    return PhoneLoginResolution.Proceed(resolvedEmail)
+}
+
 suspend fun registerCustomerWithPhonePassword(
     fullName: String,
     e164Phone: String,
     password: String,
-    isBangla: Boolean
+    isBangla: Boolean,
+    db: FirebaseFirestore? = null
 ): Result<FirebaseUser> {
     val cleanName = fullName.trim()
     if (cleanName.isEmpty()) {
@@ -275,7 +346,48 @@ suspend fun registerCustomerWithPhonePassword(
         )
     }
     val firebaseAuth = Firebase.auth
-    val internalEmail = PhoneUtils.phoneToInternalEmail(e164Phone)
+    val normalizedPhone = PhoneUtils.formatBangladeshPhoneNumber(e164Phone) ?: e164Phone.trim()
+    val phoneDigits = PhoneUtils.normalizeToDigits(normalizedPhone)
+    if (db != null && phoneDigits.length in 8..15) {
+        val checkResult = try {
+            val snap = db.collection("phone_index").document(phoneDigits).get().await()
+            resolvePhoneRegistrationEligibility(
+                docExists = snap.exists(),
+                isActive = if (snap.exists()) snap.getBoolean("active") else null
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("PhonePasswordAuth", "Pre-registration phone lookup failed: ${e.message}")
+            return Result.failure(IllegalStateException(mapPhoneLookupError(e, isBangla), e))
+        }
+        when (checkResult) {
+            PhoneRegistrationCheck.ALREADY_REGISTERED -> {
+                return Result.failure(
+                    IllegalStateException(
+                        tr(
+                            "This mobile number is already registered. Please log in with your password instead.",
+                            "এই মোবাইল নম্বরটি ইতিমধ্যে নিবন্ধিত আছে। অনুগ্রহ করে আপনার পাসওয়ার্ড দিয়ে লগইন করুন।",
+                            isBangla
+                        )
+                    )
+                )
+            }
+            PhoneRegistrationCheck.TOMBSTONED_CONFLICT -> {
+                return Result.failure(
+                    IllegalStateException(
+                        tr(
+                            "This mobile number was previously replaced and cannot be re-registered. Please use a different mobile number.",
+                            "এই মোবাইল নম্বরটি পূর্বে পরিবর্তন করে বন্ধ করা হয়েছে এবং পুনরায় নিবন্ধন করা যাবে না। অনুগ্রহ করে অন্য মোবাইল নম্বর ব্যবহার করুন।",
+                            isBangla
+                        )
+                    )
+                )
+            }
+            PhoneRegistrationCheck.ALLOWED -> Unit
+        }
+    }
+    val internalEmail = PhoneUtils.phoneToInternalEmail(normalizedPhone)
     return try {
         val result = firebaseAuth.createUserWithEmailAndPassword(internalEmail, password).await()
         val user = result.user
@@ -300,7 +412,8 @@ suspend fun registerCustomerWithPhonePassword(
 suspend fun signInWithPhonePassword(
     e164Phone: String,
     password: String,
-    isBangla: Boolean
+    isBangla: Boolean,
+    db: FirebaseFirestore? = null
 ): Result<FirebaseUser> {
     if (password.isEmpty()) {
         return Result.failure(
@@ -310,9 +423,46 @@ suspend fun signInWithPhonePassword(
         )
     }
     val firebaseAuth = Firebase.auth
-    val internalEmail = PhoneUtils.phoneToInternalEmail(e164Phone)
+    val normalizedPhone = PhoneUtils.formatBangladeshPhoneNumber(e164Phone) ?: e164Phone.trim()
+    val fallbackInternalEmail = PhoneUtils.phoneToInternalEmail(normalizedPhone)
+    val phoneDigits = PhoneUtils.normalizeToDigits(normalizedPhone)
+
+    val loginEmail = if (db != null && phoneDigits.length in 8..15) {
+        val lookupResolution = try {
+            val snap = db.collection("phone_index").document(phoneDigits).get().await()
+            resolvePhoneLoginTarget(
+                docExists = snap.exists(),
+                isActive = if (snap.exists()) snap.getBoolean("active") else null,
+                storedAuthEmail = if (snap.exists()) snap.getString("authEmail") else null,
+                fallbackInternalEmail = fallbackInternalEmail
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("PhonePasswordAuth", "phone_index lookup failed: ${e.message}")
+            return Result.failure(IllegalStateException(mapPhoneLookupError(e, isBangla), e))
+        }
+
+        when (lookupResolution) {
+            is PhoneLoginResolution.DeactivatedPhone -> {
+                return Result.failure(
+                    IllegalStateException(
+                        tr(
+                            "This mobile number has been changed. Please log in with your updated phone number.",
+                            "এই মোবাইল নম্বরটি পরিবর্তন করা হয়েছে। অনুগ্রহ করে আপনার নতুন নম্বর দিয়ে লগইন করুন।",
+                            isBangla
+                        )
+                    )
+                )
+            }
+            is PhoneLoginResolution.Proceed -> lookupResolution.authEmail
+        }
+    } else {
+        fallbackInternalEmail
+    }
+
     return try {
-        val result = firebaseAuth.signInWithEmailAndPassword(internalEmail, password).await()
+        val result = firebaseAuth.signInWithEmailAndPassword(loginEmail, password).await()
         val user = result.user
             ?: return Result.failure(IllegalStateException("Login completed without a user session."))
         Result.success(user)
