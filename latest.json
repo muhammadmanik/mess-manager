@@ -1,15 +1,15 @@
 {
-  "versionCode": 2,
-  "versionName": "1.1.0",
+  "versionCode": 3,
+  "versionName": "1.1.1",
   "minimumSupportedVersion": 1,
   "forceUpdate": false,
-  "releaseTitle": "Mess Manager v1.1.0 Update",
+  "releaseTitle": "Mess Manager v1.1.1 Update",
   "releaseNotes": [
     "New features and UI improvements",
     "Bug fixes and performance enhancements"
   ],
-  "apkUrl": "https://github.com/muhammadmanik/mess-manager/releases/download/v1.1.0/app-release.apk",
-  "sha256": "560b0bb40740190853ee75c7717010105a2dc52091a87683db930c4e7d6315eb",
-  "fileSize": 19323693,
-  "publishedAt": "2026-12-23T10:49:00Z"
+  "apkUrl": "https://github.com/muhammadmanik/mess-manager/releases/download/1.1.1/app-release.apk",
+  "sha256": "0c61a53a92a078f4118c576b6ef10371620871cff65f66931b8186b02d8c410e",
+  "fileSize": 19421997,
+  "publishedAt": "2026-12-24T06:34:00Z"
 }
